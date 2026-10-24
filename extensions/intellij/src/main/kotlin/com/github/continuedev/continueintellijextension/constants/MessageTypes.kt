@@ -77,6 +77,9 @@ class MessageTypes {
             "history/save",
             "history/loadRemote",
             "history/clear",
+            // session-rename.md: manual session rename (History + Tabs).
+            // Keep in sync with core/protocol/passThrough.ts.
+            "history/rename",
             "devdata/log",
             "config/addModel",
             "config/newPromptFile",

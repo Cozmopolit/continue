@@ -1,9 +1,15 @@
 # config.yaml — Modelle konfigurieren (Corporate Fork)
 
-**Status:** Lebende Doku (how-to) — bei relevanten Code-Änderungen mitpflegen.
-**Verifiziert gegen:** Fork v2.1.0, 2026-08-19 (citt-delta, codeverifiziert;
-Erweiterungen §3.3–§3.5 am 2026-08-19, inkl. Korrektur des
-`extraBodyProperties`-Eintrags).
+> **⚠️ STRIKTE REGEL für Agents (User-Anweisung 2026-10-21, hat Vorrang vor
+> allem Weiteren in diesem Dokument):** Die echte `config.yaml`
+> (`~/.continue/config.yaml` und jedes Firmen-Pendant) darf von Agents
+> **niemals** gelesen werden — sie enthält Live-API-Keys.
+> Konfigurationsvorschläge werden ausschließlich aus diesem Dokument
+> abgeleitet und dem User präsentiert; der User trägt Änderungen selbst ein
+> oder diktiert sie explizit. Kein „kurz nachschauen", kein partieller Read,
+> keine Ausnahme ohne ausdrückliche Anweisung des Users. Gilt sinngemäß für
+> alle secret-haltigen Config-Dateien.
+
 **Warum dieses Dokument:** Die Upstream-Web-Doku (docs.continue.dev) existiert
 noch teilweise, bildet aber weder Fork-Verhalten noch unser Corporate-Setup
 ab. Dieses Dokument ist die verbindliche Referenz für alle, die
@@ -231,9 +237,13 @@ Konsequenzen:
   **4096** — sichtbar als mitten im Satz abgeschnittene Antworten und halbe
   Tool-Call-JSONs (der Stream endet regulär mit `finish_reason: length`,
   ist also kein Netzfehler).
-- `maxTokens` reserviert außerdem das Ausgabe-Budget beim Kontext-Zuschnitt
-  (`compileChatMessages`) — ein zu kleiner Wert verkleinert den effektiven
-  Eingaberaum.
+- Beim Kontext-Zuschnitt (`compileChatMessages`) wird als Output-Reserve nur
+  `min(MIN_RESPONSE_TOKENS /*=1000*/, maxTokens)` abgezogen — gedeckelt bei
+  1000; oberhalb davon beeinflusst `maxTokens` den Eingaberaum nicht. Der
+  harte Fehler „Not enough context" (GUI: „Message exceeds context
+  limit") feuert, wenn System-Prompt + Tool-Definitionen + letzte
+  Message-Sequenz + Safety-Buffer + diese Reserve das deklarierte
+  `contextLength` übersteigen — ältere History wird vorher geprunt.
 - Der Wert gilt für **alle** Calls des Modells, inkl. Compaction-Summaries
   und Titel-Generierung (§3.4).
 
@@ -277,9 +287,8 @@ Das Schema kennt genau diese Keys (`requestOptionsSchema`,
   Top-Level-Spread, `extraBodyProperties` gewinnt bei Kollisionen. Das gilt
   provider-unabhängig für alle Wege, die über den Fork-Fetch laufen
   (native Provider-Pfade wie `OpenAI.ts`/`OpenRouter.ts` ebenso wie alle
-  `openai-adapters`-APIs). — Die frühere Aussage dieser Doku, es wirke im
-  OpenAI-Chat-Pfad nicht, war falsch (der Merge sitzt eine Ebene tiefer als
-  der `extraBodyProperties()`-Hook der Provider-Klassen).
+  `openai-adapters`-APIs) — nicht im `extraBodyProperties()`-Hook der
+  Provider-Klassen.
 - **Ausnahme Weg A:** Tunnel-Modelle umgehen `fetchwithRequestOptions`
   (§2.4) — dort ist `extraBodyProperties` wirkungslos.
 
@@ -330,7 +339,7 @@ korrekt selbst.
 ### 4.2 Azure AI Foundry, OpenAI-kompatibel (der GPT-5.6-sol-Fall)
 
 AI-Foundry-Ressourcen exponieren einen flachen OpenAI-kompatiblen Endpunkt
-(`…/openai/v1`). Das ist das live-verifizierte Rezept:
+(`…/openai/v1`). Rezept:
 
 ```yaml
 models:
@@ -531,5 +540,5 @@ bekommen ihre Werte nur aus dem YAML selbst bzw. der statischen
 - **Specs:** `endpoint-discovery.md`, `proxy-http-tunneling.md` (Archiv
   `dev-docs/history/specifications/mcp-proxy/`).
 - **Agents:** Memory-Fragment `azure-gpt-5-6-sol-continue-config_2026_08_16`
-  (`assistant:coding-agent`) enthält die codeverifizierten Details zum
-  GPT-5.6-sol-Setup inklusive der Workaround-Herleitung.
+  (`assistant:coding-agent`) mit den Details zum GPT-5.6-sol-Setup inklusive
+  der Workaround-Herleitung.

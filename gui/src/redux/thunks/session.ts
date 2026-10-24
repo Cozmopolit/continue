@@ -13,7 +13,7 @@ import {
   setIsSessionMetadataLoading,
   updateSessionMetadata,
 } from "../slices/sessionSlice";
-import { addTab } from "../slices/tabsSlice";
+import { addTab, setTabTitle } from "../slices/tabsSlice";
 import { ThunkApiType } from "../store";
 import { updateSelectedModelByRole } from "../thunks/updateSelectedModelByRole";
 
@@ -97,6 +97,58 @@ export const updateSession = createAsyncThunk<void, Session, ThunkApiType>(
     ); // optimistic session metadata update
     await extra.ideMessenger.request("history/save", session);
     await dispatch(refreshSessionMetadata({}));
+  },
+);
+
+// session-rename.md: lightweight manual rename (History + tab context
+// menu). Sends only sessionId + title over the wire — no full session
+// round-trip, no transcript dump. Optimistic updates cover the history
+// list (updateSessionMetadata also sets state.session.title when the
+// renamed session is the active one, which the TabBar effect picks up)
+// and any background tabs bound to the session (setTabTitle).
+export const renameSession = createAsyncThunk<
+  void,
+  { sessionId: string; title: string },
+  ThunkApiType
+>(
+  "session/rename",
+  async ({ sessionId, title }, { dispatch, extra, getState }) => {
+    const trimmed = title.trim();
+    if (!trimmed) {
+      return;
+    }
+    // No-op when unchanged (best effort — metadata list may not contain
+    // sessions from other workspaces; callers check as well).
+    const state = getState();
+    const currentTitle =
+      sessionId === state.session.id
+        ? state.session.title
+        : (state.session.allSessionMetadata.find(
+            (m) => m.sessionId === sessionId,
+          )?.title ??
+          state.tabs.tabs.find((t) => t.sessionId === sessionId)?.title);
+    if (currentTitle !== undefined && currentTitle === trimmed) {
+      return;
+    }
+
+    dispatch(updateSessionMetadata({ sessionId, title: trimmed })); // optimistic
+    dispatch(setTabTitle({ sessionId, title: trimmed }));
+    const result = await extra.ideMessenger.request("history/rename", {
+      id: sessionId,
+      title: trimmed,
+    });
+    if (result.status === "error") {
+      // Roll back the optimistic updates so the UI shows the stored
+      // title. Without this, retrying the same title would hit the
+      // no-op guard above (state already holds the optimistic title)
+      // and never reach core again — the rename would be silently lost.
+      if (currentTitle !== undefined) {
+        dispatch(updateSessionMetadata({ sessionId, title: currentTitle }));
+        dispatch(setTabTitle({ sessionId, title: currentTitle }));
+      }
+      throw new Error(result.error);
+    }
+    void dispatch(refreshSessionMetadata({}));
   },
 );
 

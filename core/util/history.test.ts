@@ -1,3 +1,4 @@
+import * as fs from "fs";
 import { v4 as uuidv4 } from "uuid";
 
 import { Session } from "..";
@@ -71,6 +72,67 @@ describe("Full session lifecycle", () => {
       (session) => session?.sessionId !== testSession.sessionId,
     );
     expect(sessionWasDeleted).toEqual(true);
+  });
+});
+
+describe("Renaming a session", () => {
+  const renameSessionId = "rename-test-session";
+  const baseHistory: Session["history"] = [
+    {
+      message: { role: "assistant", content: "hello" },
+      contextItems: [],
+    },
+  ];
+
+  afterAll(() => {
+    historyManager.clearAll();
+  });
+
+  test("updates title in session file and metadata without touching history", () => {
+    const session: Session = {
+      history: baseHistory,
+      title: "old title",
+      workspaceDirectory: "workspaceDir",
+      sessionId: renameSessionId,
+    };
+    historyManager.save(session);
+
+    historyManager.rename(renameSessionId, "new title");
+
+    const loaded = historyManager.load(renameSessionId);
+    expect(loaded.title).toBe("new title");
+    expect(loaded.history).toEqual(baseHistory);
+    const metadata = historyManager
+      .list({})
+      .find((m) => m.sessionId === renameSessionId);
+    expect(metadata?.title).toBe("new title");
+    expect(metadata?.messageCount).toBe(1);
+  });
+
+  test("renaming a missing session is a no-op without creating a phantom", () => {
+    const missingId = "rename-test-missing";
+    const missingPath = getSessionFilePath(missingId);
+
+    historyManager.rename(missingId, "new title");
+
+    expect(fs.existsSync(missingPath)).toBe(false);
+    expect(historyManager.list({}).some((m) => m.sessionId === missingId)).toBe(
+      false,
+    );
+  });
+
+  test("renaming a corrupt session leaves the file untouched", () => {
+    const corruptId = "rename-test-corrupt";
+    const corruptPath = getSessionFilePath(corruptId);
+    const corruptContent = "{ this is not valid json";
+    fs.writeFileSync(corruptPath, corruptContent, "utf8");
+
+    historyManager.rename(corruptId, "new title");
+
+    expect(fs.readFileSync(corruptPath, "utf8")).toBe(corruptContent);
+    expect(historyManager.list({}).some((m) => m.sessionId === corruptId)).toBe(
+      false,
+    );
   });
 });
 

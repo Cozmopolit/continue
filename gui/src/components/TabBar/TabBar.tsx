@@ -1,5 +1,5 @@
 import { XMarkIcon } from "@heroicons/react/24/outline";
-import React, { useCallback, useEffect } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import styled from "styled-components";
 import { defaultBorderRadius } from "..";
@@ -10,8 +10,13 @@ import {
   setActiveTab,
   setTabs,
 } from "../../redux/slices/tabsSlice";
+import type { Tab as SessionTab } from "../../redux/slices/tabsSlice";
 import { AppDispatch, RootState } from "../../redux/store";
-import { loadSession, newSessionInNewTab } from "../../redux/thunks/session";
+import {
+  loadSession,
+  newSessionInNewTab,
+  renameSession,
+} from "../../redux/thunks/session";
 import { varWithFallback } from "../../styles/theme";
 
 // Haven't set up theme colors for tabs yet
@@ -126,6 +131,44 @@ const TabBarSpace = styled.div`
   background-color: ${tabBackgroundVar};
 `;
 
+// session-rename.md: inline rename input replacing the tab title while
+// editing (VS Code style).
+const TabRenameInput = styled.input`
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: inherit;
+  background-color: ${tabBackgroundVar};
+  border: 1px solid ${tabAccentVar};
+  border-radius: ${defaultBorderRadius};
+  padding: 0 2px;
+  outline: none;
+`;
+
+// session-rename.md: small local context menu (no reusable component
+// exists in the GUI). Fixed positioning at the cursor — the container has
+// overflow: auto, so anything positioned inside it would clip.
+const TabContextMenu = styled.div`
+  position: fixed;
+  z-index: 1000;
+  min-width: 120px;
+  background-color: ${tabSelectedBackgroundVar};
+  border: 1px solid ${tabBorderVar};
+  border-radius: ${defaultBorderRadius};
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  padding: 2px 0;
+`;
+
+const TabContextMenuItem = styled.div`
+  padding: 4px 12px;
+  font-size: 13px;
+  color: ${tabForegroundVar};
+  cursor: pointer;
+  &:hover {
+    background-color: ${tabHoverBackgroundVar};
+  }
+`;
+
 export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
   const dispatch = useDispatch<AppDispatch>();
   const currentSessionId = useSelector((state: RootState) => state.session.id);
@@ -208,6 +251,63 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
     }
   };
 
+  // session-rename.md: right-click → local context menu ("Rename") →
+  // inline input in the tab. Enter commits, Escape/blur discard.
+  const [contextMenu, setContextMenu] = useState<{
+    tabId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+
+  // Close the menu on outside interaction. The opening contextmenu event
+  // cannot hit these listeners: they attach after the state update, past
+  // the event dispatch.
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("contextmenu", close);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("contextmenu", close);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [contextMenu]);
+
+  const handleTabContextMenu = (e: React.MouseEvent, tab: SessionTab) => {
+    e.preventDefault();
+    e.stopPropagation();
+    // Nothing persisted to rename while the tab is still unbound
+    if (!tab.sessionId) return;
+    setContextMenu({
+      tabId: tab.id,
+      x: Math.min(e.clientX, window.innerWidth - 130),
+      y: Math.min(e.clientY, window.innerHeight - 40),
+    });
+  };
+
+  const startRename = (tabId: string) => {
+    const tab = tabs.find((t) => t.id === tabId);
+    setRenameValue(tab?.title ?? "");
+    setRenamingTabId(tabId);
+    setContextMenu(null);
+  };
+
+  const commitRename = (tab: SessionTab) => {
+    if (tab.sessionId) {
+      void dispatch(
+        renameSession({ sessionId: tab.sessionId, title: renameValue }),
+      );
+    }
+    setRenamingTabId(null);
+  };
+
   return (
     <TabBarContainer
       ref={ref}
@@ -220,6 +320,7 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
           key={tab.id}
           isActive={tab.isActive}
           onClick={() => handleTabClick(tab.id)}
+          onContextMenu={(e) => handleTabContextMenu(e, tab)}
           onAuxClick={(e) => {
             // Middle mouse button
             if (e.button === 1) {
@@ -228,16 +329,36 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
             }
           }}
         >
-          <TabTitle>{tab.title}</TabTitle>
-          <CloseButton
-            /* disabled={tabs.length === 1} */
-            onClick={(e) => {
-              e.stopPropagation();
-              handleTabClose(tab.id);
-            }}
-          >
-            <XMarkIcon width={12} height={12} />
-          </CloseButton>
+          {renamingTabId === tab.id ? (
+            <TabRenameInput
+              value={renameValue}
+              autoFocus
+              onChange={(e) => setRenameValue(e.target.value)}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                  commitRename(tab);
+                } else if (e.key === "Escape") {
+                  setRenamingTabId(null);
+                }
+              }}
+              onBlur={() => setRenamingTabId(null)}
+            />
+          ) : (
+            <TabTitle>{tab.title}</TabTitle>
+          )}
+          {renamingTabId !== tab.id && (
+            <CloseButton
+              /* disabled={tabs.length === 1} */
+              onClick={(e) => {
+                e.stopPropagation();
+                handleTabClose(tab.id);
+              }}
+            >
+              <XMarkIcon width={12} height={12} />
+            </CloseButton>
+          )}
         </Tab>
       ))}
       <TabBarSpace>
@@ -245,6 +366,17 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
           <PlusIcon width={16} height={16} />
         </NewTabButton> */}
       </TabBarSpace>
+      {contextMenu && (
+        <TabContextMenu
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <TabContextMenuItem onClick={() => startRename(contextMenu.tabId)}>
+            Rename
+          </TabContextMenuItem>
+        </TabContextMenu>
+      )}
     </TabBarContainer>
   );
 });

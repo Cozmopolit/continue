@@ -352,6 +352,13 @@ export class Core {
       historyManager.clearAll();
     });
 
+    on("history/rename", (msg) => {
+      // session-rename.md: title-only update — deliberately WITHOUT
+      // dumpTranscript, unlike history/save above. The next regular save
+      // carries the new title into the transcript dump.
+      historyManager.rename(msg.data.id, msg.data.title);
+    });
+
     on("devdata/log", async (msg) => {
       void DataLogger.getInstance().logDevData(msg.data);
     });

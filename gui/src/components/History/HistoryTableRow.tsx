@@ -13,9 +13,8 @@ import { useAppDispatch, useAppSelector } from "../../redux/hooks";
 import { exitEdit } from "../../redux/thunks/edit";
 import {
   deleteSession,
-  getSession,
   loadSession,
-  updateSession,
+  renameSession,
 } from "../../redux/thunks/session";
 import { isShareSessionSupported } from "../../util";
 import HeaderButtonWithToolTip from "../gui/HeaderButtonWithToolTip";
@@ -57,15 +56,10 @@ export function HistoryTableRow({
   const handleKeyUp = async (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       if (sessionTitleEditValue !== sessionMetadata.title) {
-        // imperfect solution of loading session just to update it
-        // but fine for now, pretty low latency
-        const currentSession = await getSession(
-          ideMessenger,
-          sessionMetadata.sessionId,
-        );
+        // session-rename.md: title-only rename, no full session round-trip
         await dispatch(
-          updateSession({
-            ...currentSession,
+          renameSession({
+            sessionId: sessionMetadata.sessionId,
             title: sessionTitleEditValue,
           }),
         );

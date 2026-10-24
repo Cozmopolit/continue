@@ -57,6 +57,18 @@ export const tabsSlice = createSlice({
         isActive: tab.id === action.payload,
       }));
     },
+    // session-rename.md: tab.title is a copy of the session title, synced
+    // via handleSessionChange only for the active session. Renaming a
+    // session bound to background tabs needs this explicit update.
+    setTabTitle: (
+      state,
+      action: PayloadAction<{ sessionId: string; title: string }>,
+    ) => {
+      const { sessionId, title } = action.payload;
+      state.tabs = state.tabs.map((tab) =>
+        tab.sessionId === sessionId ? { ...tab, title } : tab,
+      );
+    },
     handleSessionChange: (
       state,
       action: PayloadAction<{
@@ -137,6 +149,7 @@ export const {
   addTab,
   removeTab,
   setActiveTab,
+  setTabTitle,
   handleSessionChange,
 } = tabsSlice.actions;
 

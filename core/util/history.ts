@@ -190,6 +190,36 @@ export class HistoryManager {
       );
     }
   }
+
+  /**
+   * session-rename.md: lightweight title update for the manual rename flow.
+   * Delegates to save() so session file and sessions.json stay consistent.
+   *
+   * Deliberately does NOT use load(): its fallback (missing/corrupt file →
+   * synthetic empty session) is a read-path resilience feature. On a write
+   * path it would be destructive — a corrupt session file would get
+   * overwritten with the empty fallback, destroying any chance of manual
+   * recovery. Missing → skip silently; unparseable → warn and abort.
+   */
+  rename(sessionId: string, title: string) {
+    const sessionFile = getSessionFilePath(sessionId);
+    if (!fs.existsSync(sessionFile)) {
+      console.debug(`rename: session ${sessionId} does not exist, skipping`);
+      return;
+    }
+    let session: Session;
+    try {
+      session = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
+      session.sessionId = sessionId;
+    } catch (e) {
+      console.warn(
+        `rename: could not parse session ${sessionId}, aborting: ${e}`,
+      );
+      return;
+    }
+    session.title = title;
+    this.save(session);
+  }
 }
 
 const historyManager = new HistoryManager();
