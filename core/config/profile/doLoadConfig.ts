@@ -242,7 +242,7 @@ export default async function doLoadConfig(options: {
         readonly: false,
         type: "function" as const,
         uri: encodeMCPToolUri(server.id, tool.name),
-        group: server.name,
+        group: server.id,
         originalFunctionName: tool.name,
         mcpMeta: tool._meta,
       }));

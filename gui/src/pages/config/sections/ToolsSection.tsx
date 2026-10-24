@@ -331,7 +331,7 @@ function MCPServerPreview({
       <div className="mt-1">
         <ToolPoliciesGroup
           showIcon={true}
-          groupName={server.name}
+          groupName={server.id}
           displayName={"Tools"}
           allToolsOff={allToolsOff}
           duplicateDetection={duplicateDetection}
