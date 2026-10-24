@@ -18,6 +18,9 @@ export enum BuiltInToolNames {
   CodebaseTool = "codebase",
   ReadSkill = "read_skill",
 
+  // SSH remote command execution (ssh-run-command-tool.md)
+  SshRunCommand = "ssh_run_command",
+
   // Agent self-compaction (agent-self-compaction.md)
   CompactConversation = "compact_conversation",
 

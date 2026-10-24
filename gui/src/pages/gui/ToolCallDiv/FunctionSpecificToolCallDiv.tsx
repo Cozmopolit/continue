@@ -74,6 +74,16 @@ function FunctionSpecificToolCallDiv({
           toolCallId={toolCall.id}
         />
       );
+    // ssh-run-command-tool.md: same terminal card; composed string is
+    // display-only (execution passes target/command separately).
+    case BuiltInToolNames.SshRunCommand:
+      return (
+        <RunTerminalCommand
+          command={`ssh ${args?.target ?? ""} ${args?.command ?? ""}`}
+          toolCallState={toolCallState}
+          toolCallId={toolCall.id}
+        />
+      );
     default:
       return null;
   }

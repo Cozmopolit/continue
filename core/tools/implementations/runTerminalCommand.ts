@@ -4,10 +4,13 @@ import os from "node:os";
 import { ContinueError, ContinueErrorReason } from "../../util/errors";
 
 // Default timeout for terminal commands (5 minutes)
-const DEFAULT_TOOL_TIMEOUT_MS = 300_000;
+// Exported for sshRunCommand (ssh-run-command-tool.md), which mirrors the
+// timeout semantics.
+export const DEFAULT_TOOL_TIMEOUT_MS = 300_000;
 
 // Automatically decode the buffer according to the platform to avoid garbled Chinese
-function getDecodedOutput(data: Buffer): string {
+// Exported for sshRunCommand (ssh-run-command-tool.md).
+export function getDecodedOutput(data: Buffer): string {
   if (process.platform === "win32") {
     try {
       let out = iconv.decode(data, "utf-8");
