@@ -6,6 +6,20 @@ import { MCPManagerSingleton } from "../../context/mcp/MCPManagerSingleton";
 // manager call; the agent deploys via terminal between disable and enable.
 // In-flight tool calls to a disabled server fail immediately with "MCP
 // connection closed" — that is intentional, not an error to be handled.
+// Unknown serverIds throw (listing the known ids): a silent no-op would
+// read as "lock released" during a deploy window — the worst possible lie.
+
+function assertKnownServerId(
+  manager: MCPManagerSingleton,
+  serverId: string,
+): void {
+  if (!manager.getConnection(serverId)) {
+    const knownIds = manager.getStatuses().map((status) => status.id);
+    throw new Error(
+      `Unknown MCP server id "${serverId}". Known ids: ${knownIds.length ? knownIds.join(", ") : "(none)"} — use action="list" to resolve the correct id.`,
+    );
+  }
+}
 
 export const mcpServerManagementImpl: ToolImpl = async (args) => {
   const action = args?.action as string | undefined;
@@ -38,6 +52,7 @@ export const mcpServerManagementImpl: ToolImpl = async (args) => {
       if (!serverId) {
         throw new Error("serverId is required for action=disable");
       }
+      assertKnownServerId(manager, serverId);
       await manager.setEnabled(serverId, false);
       const status = manager.getConnection(serverId)?.status ?? "unknown";
       return [
@@ -53,6 +68,7 @@ export const mcpServerManagementImpl: ToolImpl = async (args) => {
       if (!serverId) {
         throw new Error("serverId is required for action=enable");
       }
+      assertKnownServerId(manager, serverId);
       await manager.setEnabled(serverId, true);
       const status = manager.getConnection(serverId)?.status ?? "unknown";
       return [

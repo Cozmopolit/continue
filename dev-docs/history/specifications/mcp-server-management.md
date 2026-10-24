@@ -38,8 +38,13 @@ surface, no GUI state.
 - `core/context/mcp/MCPManagerSingleton.ts`
   - `connections: Map<string, MCPConnection>` — server id → connection.
   - `setEnabled(serverId, enabled)` — disable: `conn.disconnect(true)`
-    (status `disabled`); enable: `conn.status = "not-connected"` then
-    `refreshConnection(serverId)`.
+    (status `disabled`), then fires `onConnectionDisabled`; enable:
+    `conn.status = "not-connected"` then `refreshConnection(serverId)`.
+  - `onConnectionDisabled` (Revision 2026-10-24) — fired after a successful
+    disable so the dead server's tools/endpoints drop out of the config
+    immediately. Deliberately separate from `onConnectionsRefreshed`: a
+    deliberate kill must not trigger board identity registration retries
+    or submenu refreshes against the dead server.
   - `refreshConnection(serverId)` — `connectClient(true, signal)`; fires
     `onConnectionsRefreshed`.
   - `getStatuses()` — array of `MCPServerStatus & { client }`.
@@ -59,6 +64,9 @@ surface, no GUI state.
   - `MCPManagerSingleton.getInstance().onConnectionsRefreshed` triggers
     `configHandler.reloadConfig("MCP Connections refreshed")` — this is what
     refreshes the tool list after re-enable.
+  - `onConnectionDisabled` is wired to
+    `configHandler.reloadConfig("MCP server disabled")` only (Revision
+    2026-10-24) — no board registration, no submenu refresh on disable.
 - Tool-policy plumbing
   - `core/tools/index.ts` `getBaseToolDefinitions()` — registration point.
   - `gui/src/redux/selectors/selectActiveTools.ts` — filters by
@@ -120,13 +128,15 @@ import { MCPManagerSingleton } from "../../context/mcp/MCPManagerSingleton";
 - **list**: call `getStatuses()`, return a compact table of
   `{ id, name, status, transport type, toolCount, errorCount }`. No
   `client` field. Order by name.
-- **disable**: require `serverId`. Call `setEnabled(serverId, false)`.
-  Return confirmation including a reminder that the executable is now free
-  and that the next step is the terminal deploy, then `enable` with the
-  same id.
-- **enable**: require `serverId`. Call `setEnabled(serverId, true)`.
-  Return confirmation including the reconnect result (status after
-  `refreshConnection`).
+- **disable**: require `serverId`. Unknown ids throw, listing the known
+  ids (Revision 2026-10-24: a silent no-op read as "lock released" during
+  a deploy window — the worst possible lie). Call
+  `setEnabled(serverId, false)`. Return confirmation including a reminder
+  that the executable is now free and that the next step is the terminal
+  deploy, then `enable` with the same id.
+- **enable**: require `serverId` (same unknown-id guard as disable). Call
+  `setEnabled(serverId, true)`. Return confirmation including the
+  reconnect result (status after `refreshConnection`).
 
 Wire as a `case BuiltInToolNames.McpServerManagement:` in
 `callBuiltInTool` (`core/tools/callTool.ts`). No GUI thunk, no Redux state,

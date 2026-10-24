@@ -177,6 +177,13 @@ export class Core {
         }
       };
 
+      // On disable only the config reload is wanted (drops the dead
+      // server's tools/endpoints from the config) — board registration and
+      // submenu refresh stay connect-only (mcp-server-management.md).
+      MCPManagerSingleton.getInstance().onConnectionDisabled = () => {
+        void this.configHandler.reloadConfig("MCP server disabled");
+      };
+
       this.codeBaseIndexer = new CodebaseIndexer(
         this.configHandler,
         this.ide,

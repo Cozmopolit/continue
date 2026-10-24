@@ -7,6 +7,12 @@ export class MCPManagerSingleton {
   private static instance: MCPManagerSingleton;
 
   public onConnectionsRefreshed?: () => void;
+  // Fired after a successful disable (setEnabled(false)) so consumers can
+  // reload config state (the dead server's tools/endpoints must drop out).
+  // Deliberately separate from onConnectionsRefreshed: a deliberate kill
+  // must NOT trigger board identity registration retries or submenu
+  // refreshes against the dead server.
+  public onConnectionDisabled?: () => void;
   public connections: Map<string, MCPConnection> = new Map();
 
   private abortController: AbortController = new AbortController();
@@ -29,6 +35,7 @@ export class MCPManagerSingleton {
       } else {
         try {
           await conn.disconnect(true);
+          this.onConnectionDisabled?.();
         } catch (e) {
           console.error(`Error disconnecting from MCP server ${serverId}`, e);
         }
