@@ -8,13 +8,15 @@ import {
   GlobeAltIcon,
   PencilIcon,
   PlayCircleIcon,
+  ServerIcon,
   StopCircleIcon,
   UserCircleIcon,
 } from "@heroicons/react/24/outline";
 import { MCPConnectionStatus, MCPServerStatus } from "core";
 import { BUILT_IN_GROUP_NAME } from "core/tools/builtIn";
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import Alert from "../../../components/gui/Alert";
+import Switch from "../../../components/gui/Switch";
 import { ToolTip } from "../../../components/gui/Tooltip";
 import { useEditBlock } from "../../../components/mainInput/Lump/useEditBlock";
 import {
@@ -69,6 +71,32 @@ function MCPServerPreview({
   }>({});
   const ideMessenger = useContext(IdeMessengerContext);
   const config = useAppSelector((store) => store.config.config);
+
+  // Accumulator for rapid successive proxy endpoint toggles
+  // (mcp-proxy-endpoint-selection.md): each toggle dispatches
+  // "mcp/setProxyEndpointSelection" and the section re-renders only after
+  // the config reload round-trip. Computing a follow-up toggle from the
+  // (stale) props in that window would silently drop earlier toggles, so
+  // rapid toggles chain on the last dispatched selection instead.
+  // Rendering stays props-driven (no optimistic UI); the ref is cleared
+  // once the reloaded props converge with it. Lives in this (stable)
+  // component, not in the inline section — inline components remount on
+  // every parent render, which would reset the ref exactly when reloads
+  // land.
+  const pendingEndpointSelectionRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const pending = pendingEndpointSelectionRef.current;
+    if (!pending) {
+      return;
+    }
+    const fromProps = new Set(server.selectedProxyEndpointIds ?? []);
+    if (
+      fromProps.size === pending.size &&
+      [...fromProps].every((id) => pending.has(id))
+    ) {
+      pendingEndpointSelectionRef.current = null;
+    }
+  }, [server.selectedProxyEndpointIds]);
   const editBlock = useEditBlock();
 
   const dispatch = useAppDispatch();
@@ -206,6 +234,126 @@ function MCPServerPreview({
                 No {title.toLowerCase()} available
               </div>
             )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Expandable whitelist editor for proxy-capable MCP servers
+  // (mcp-proxy-endpoint-selection.md). Toggles dispatch
+  // "mcp/setProxyEndpointSelection"; core persists the override and
+  // reloads the config, so this section re-renders from
+  // server.selectedProxyEndpointIds — no optimistic local state.
+  const ProxyEndpointsSection = () => {
+    const sectionKey = `${server.id}-proxy-endpoints`;
+    const isExpanded = expandedSections[sectionKey];
+    const endpoints = server.proxyEndpoints ?? [];
+    const selectedIds = new Set(server.selectedProxyEndpointIds ?? []);
+    const selectedCount = endpoints.filter((e) => selectedIds.has(e.id)).length;
+
+    const dispatchSelection = (next: Set<string>) => {
+      pendingEndpointSelectionRef.current = next;
+      void ideMessenger.request("mcp/setProxyEndpointSelection", {
+        serverId: server.id,
+        endpointIds: [...next],
+      });
+    };
+
+    const toggleEndpoint = (endpointId: string) => {
+      const next = new Set(
+        pendingEndpointSelectionRef.current ??
+          server.selectedProxyEndpointIds ??
+          [],
+      );
+      if (next.has(endpointId)) {
+        next.delete(endpointId);
+      } else {
+        next.add(endpointId);
+      }
+      dispatchSelection(next);
+    };
+
+    return (
+      <div>
+        <div className="mx-2">
+          <button
+            type="button"
+            className="flex w-full cursor-pointer items-center justify-between rounded text-left hover:bg-gray-50 hover:bg-opacity-5"
+            onClick={() => toggleSection(sectionKey)}
+            aria-expanded={isExpanded}
+          >
+            <div className="flex items-center gap-3">
+              <ChevronDownIcon
+                className={`text-description h-3 w-3 transition-transform ${isExpanded ? "rotate-180" : ""}`}
+              />
+              <div className="flex items-center gap-2">
+                <ServerIcon className="text-description h-4 w-4 flex-shrink-0" />
+                <span className="text-sm">Proxy Endpoints</span>
+                <div className="flex h-5 items-center justify-center rounded-md bg-gray-600 px-1.5 text-xs font-medium text-white">
+                  {selectedCount} of {endpoints.length} selected
+                </div>
+              </div>
+            </div>
+          </button>
+        </div>
+
+        {isExpanded && (
+          <div className="mx-2 my-2 mb-3">
+            <div className="mb-2 flex items-center gap-3 text-xs">
+              <button
+                type="button"
+                className="cursor-pointer text-blue-400 hover:underline"
+                onClick={() =>
+                  dispatchSelection(new Set(endpoints.map((e) => e.id)))
+                }
+              >
+                Select all
+              </button>
+              <button
+                type="button"
+                className="cursor-pointer text-blue-400 hover:underline"
+                onClick={() => dispatchSelection(new Set())}
+              >
+                Select none
+              </button>
+            </div>
+            <div className="space-y-1">
+              {endpoints.map((endpoint) => (
+                <div
+                  key={endpoint.id}
+                  className="rounded bg-gray-50 bg-opacity-5 px-2 py-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <code className="text-description text-xs">
+                        {endpoint.id}
+                      </code>
+                      {endpoint.name && endpoint.name !== endpoint.id && (
+                        <div className="mt-0.5 truncate text-xs text-gray-500">
+                          {endpoint.name}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-shrink-0 items-center gap-2">
+                      <span className="rounded bg-gray-600 px-1.5 py-0.5 text-xs text-white">
+                        {endpoint.apiType}
+                      </span>
+                      <Switch
+                        isToggled={selectedIds.has(endpoint.id)}
+                        onToggle={() => toggleEndpoint(endpoint.id)}
+                        size={10}
+                        text=""
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-2 text-xs italic text-gray-500">
+              Endpoints with unsupported API types never become models; they
+              stay listed and toggleable.
+            </div>
           </div>
         )}
       </div>
@@ -357,6 +505,8 @@ function MCPServerPreview({
             sectionKey={`${server.id}-resources`}
           />
         )}
+        {server.proxyCapabilities?.proxy === true &&
+          (server.proxyEndpoints?.length ?? 0) > 0 && <ProxyEndpointsSection />}
       </div>
 
       {/* Error display below expandable section */}

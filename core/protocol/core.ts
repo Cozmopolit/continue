@@ -144,6 +144,10 @@ export type ToCoreFromIdeOrWebviewProtocol = {
     void,
   ];
   "mcp/setServerEnabled": [{ id: string; enabled: boolean }, void];
+  "mcp/setProxyEndpointSelection": [
+    { serverId: string; endpointIds: string[] },
+    void,
+  ];
   "mcp/getPrompt": [
     {
       serverName: string;

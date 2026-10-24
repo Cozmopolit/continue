@@ -30,6 +30,11 @@ export type GlobalContextType = {
   selectedModelsByProfileId: {
     [profileId: string]: GlobalContextModelSelections;
   };
+  // Per-user proxy endpoint whitelist per MCP server
+  // (mcp-proxy-endpoint-selection.md). Written only via the
+  // "mcp/setProxyEndpointSelection" protocol message; read during
+  // doLoadConfig. Overrides the YAML admin default (includeEndpoints).
+  proxyEndpointSelection: { [serverId: string]: string[] };
   cliSelectedModel?: string; // CLI-specific model selection for unauthenticated users
 
   /**

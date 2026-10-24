@@ -33,7 +33,10 @@ import { getWorkspaceContinueRuleDotFiles } from "../getWorkspaceContinueRuleDot
 import { loadContinueConfigFromJson } from "../load";
 import { CodebaseRulesCache } from "../markdown/loadCodebaseRules";
 import { loadMarkdownRules } from "../markdown/loadMarkdownRules";
-import { discoverProxyModels } from "../mcpProxyModelDiscovery";
+import {
+  discoverProxyModels,
+  ProxyEndpointSelection,
+} from "../mcpProxyModelDiscovery";
 import { migrateJsonSharedConfig } from "../migrateSharedConfig";
 import { rectifySelectedModelsFromGlobalContext } from "../selectedModels";
 import { loadContinueConfigFromYaml } from "../yaml/loadYaml";
@@ -192,21 +195,49 @@ export default async function doLoadConfig(options: {
   const mcpManager = MCPManagerSingleton.getInstance();
   const mcpServerStatuses = mcpManager.getStatuses();
 
+  // Resolve the effective proxy endpoint selection per server
+  // (mcp-proxy-endpoint-selection.md): user override (GlobalContext) ??
+  // YAML admin default (includeEndpoints) ?? none. The resolved ids are
+  // decorated onto each status so the serialized config carries them to
+  // the settings GUI without an extra round-trip.
+  const proxyEndpointSelection =
+    globalContext.get("proxyEndpointSelection") ?? {};
+  // Null-prototype map + own-property guard: server ids are user-controlled
+  // (YAML name), so ids colliding with Object.prototype members
+  // ("constructor", "__proto__", ...) must behave as ordinary keys.
+  const resolvedProxyEndpointSelection: ProxyEndpointSelection =
+    Object.create(null);
+  for (const server of mcpServerStatuses) {
+    const override = Object.prototype.hasOwnProperty.call(
+      proxyEndpointSelection,
+      server.id,
+    )
+      ? proxyEndpointSelection[server.id]
+      : undefined;
+    const selectedIds = override ?? server.includeEndpoints ?? [];
+    server.selectedProxyEndpointIds = selectedIds;
+    resolvedProxyEndpointSelection[server.id] = selectedIds;
+  }
+
   // Discover models from MCP servers with proxy support. Must run BEFORE
   // model selection rectification, otherwise previously selected discovered
   // models won't be restored.
-  const discoveredModels = await discoverProxyModels(mcpServerStatuses, {
-    readFile: ide.readFile.bind(ide),
-    // Discovered models have no templated system message,
-    // so URI resolution is never needed
-    getUriFromPath: async () => undefined,
-    uniqueId,
-    ideSettings,
-    llmLogger,
-    // Discovered models tunnel all HTTP traffic through the MCP
-    // connection's proxy/http method (proxy-http-tunneling spec).
-    getConnection: (serverId) => mcpManager.getConnection(serverId),
-  });
+  const discoveredModels = await discoverProxyModels(
+    mcpServerStatuses,
+    {
+      readFile: ide.readFile.bind(ide),
+      // Discovered models have no templated system message,
+      // so URI resolution is never needed
+      getUriFromPath: async () => undefined,
+      uniqueId,
+      ideSettings,
+      llmLogger,
+      // Discovered models tunnel all HTTP traffic through the MCP
+      // connection's proxy/http method (proxy-http-tunneling spec).
+      getConnection: (serverId) => mcpManager.getConnection(serverId),
+    },
+    resolvedProxyEndpointSelection,
+  );
   newConfig.modelsByRole.chat.push(...discoveredModels.chat);
   newConfig.modelsByRole.embed.push(...discoveredModels.embed);
   newConfig.modelsByRole.rerank.push(...discoveredModels.rerank);

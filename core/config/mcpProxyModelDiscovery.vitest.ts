@@ -72,6 +72,14 @@ const createServerStatus = (
   ...overrides,
 });
 
+/** Selection map including every advertised endpoint (pre-whitelist behavior). */
+const selectAllEndpointsOf = (
+  ...statuses: MCPServerStatus[]
+): Record<string, string[]> =>
+  Object.fromEntries(
+    statuses.map((s) => [s.id, (s.proxyEndpoints ?? []).map((e) => e.id)]),
+  );
+
 describe("getRoleForApiType", () => {
   test.each([
     ["OpenAI-compatible", "chat"],
@@ -380,13 +388,17 @@ describe("contextLimit / maxOutputTokens mapping", () => {
 describe("collectProxyEndpoints", () => {
   test("collects endpoints from connected servers with full proxy data", () => {
     const endpoint = createEndpoint();
-    const result = collectProxyEndpoints([
+    const statuses = [
       createServerStatus({
         proxyCapabilities: { proxy: true },
         proxyEndpoints: [endpoint],
         proxyKey: "key-1",
       }),
-    ]);
+    ];
+    const result = collectProxyEndpoints(
+      statuses,
+      selectAllEndpointsOf(...statuses),
+    );
 
     expect(result).toEqual([
       { serverId: "citt-mcp", serverName: "CITT", endpoint, proxyKey: "key-1" },
@@ -394,31 +406,42 @@ describe("collectProxyEndpoints", () => {
   });
 
   test("returns empty array for empty input", () => {
-    expect(collectProxyEndpoints([])).toEqual([]);
+    const statuses: MCPServerStatus[] = [];
+    expect(
+      collectProxyEndpoints(statuses, selectAllEndpointsOf(...statuses)),
+    ).toEqual([]);
   });
 
   test("skips servers without proxy capability", () => {
-    const result = collectProxyEndpoints([
+    const statuses = [
       createServerStatus(),
       createServerStatus({ proxyCapabilities: { proxy: false } }),
-    ]);
+    ];
+    const result = collectProxyEndpoints(
+      statuses,
+      selectAllEndpointsOf(...statuses),
+    );
     expect(result).toEqual([]);
   });
 
   test("skips servers that are not connected", () => {
-    const result = collectProxyEndpoints([
+    const statuses = [
       createServerStatus({
         status: "error",
         proxyCapabilities: { proxy: true },
         proxyEndpoints: [createEndpoint()],
         proxyKey: "key-1",
       }),
-    ]);
+    ];
+    const result = collectProxyEndpoints(
+      statuses,
+      selectAllEndpointsOf(...statuses),
+    );
     expect(result).toEqual([]);
   });
 
   test("skips servers with proxy capability but missing endpoints or key", () => {
-    const result = collectProxyEndpoints([
+    const statuses = [
       createServerStatus({
         proxyCapabilities: { proxy: true },
         proxyKey: "key-1",
@@ -427,7 +450,11 @@ describe("collectProxyEndpoints", () => {
         proxyCapabilities: { proxy: true },
         proxyEndpoints: [createEndpoint()],
       }),
-    ]);
+    ];
+    const result = collectProxyEndpoints(
+      statuses,
+      selectAllEndpointsOf(...statuses),
+    );
     expect(result).toEqual([]);
   });
 
@@ -436,7 +463,7 @@ describe("collectProxyEndpoints", () => {
     const endpointB1 = createEndpoint({ id: "b1" });
     const endpointB2 = createEndpoint({ id: "b2" });
 
-    const result = collectProxyEndpoints([
+    const statuses = [
       createServerStatus({
         id: "server-a",
         name: "Server A",
@@ -451,7 +478,11 @@ describe("collectProxyEndpoints", () => {
         proxyEndpoints: [endpointB1, endpointB2],
         proxyKey: "key-b",
       }),
-    ]);
+    ];
+    const result = collectProxyEndpoints(
+      statuses,
+      selectAllEndpointsOf(...statuses),
+    );
 
     expect(result).toEqual([
       {
@@ -476,13 +507,17 @@ describe("collectProxyEndpoints", () => {
   });
 
   test("returns empty list for server with proxy support but zero endpoints", () => {
-    const result = collectProxyEndpoints([
+    const statuses = [
       createServerStatus({
         proxyCapabilities: { proxy: true },
         proxyEndpoints: [],
         proxyKey: "key-1",
       }),
-    ]);
+    ];
+    const result = collectProxyEndpoints(
+      statuses,
+      selectAllEndpointsOf(...statuses),
+    );
     expect(result).toEqual([]);
   });
 });
@@ -602,12 +637,14 @@ describe("discoverProxyModels", () => {
     const transport = createRecordingTransport(emptyStreamingResponse);
     const seenServerIds: string[] = [];
 
+    const statuses = [statusWithEndpoint(createEndpoint())];
     const models = await discoverProxyModels(
-      [statusWithEndpoint(createEndpoint())],
+      statuses,
       createDeps((serverId) => {
         seenServerIds.push(serverId);
         return transport;
       }),
+      selectAllEndpointsOf(...statuses),
     );
 
     expect(seenServerIds).toEqual(["citt-mcp"]);
@@ -616,9 +653,11 @@ describe("discoverProxyModels", () => {
   });
 
   test("skips endpoints whose connection cannot be resolved (no tunnel, no model)", async () => {
+    const statuses = [statusWithEndpoint(createEndpoint())];
     const models = await discoverProxyModels(
-      [statusWithEndpoint(createEndpoint())],
+      statuses,
       createDeps(() => undefined),
+      selectAllEndpointsOf(...statuses),
     );
 
     expect(models.chat).toHaveLength(0);
@@ -628,9 +667,11 @@ describe("discoverProxyModels", () => {
 
   test("discovered model sends its traffic through the tunnel, not the network", async () => {
     const transport = createRecordingTransport(terminatingStreamingResponse);
+    const statuses = [statusWithEndpoint(createEndpoint())];
     const models = await discoverProxyModels(
-      [statusWithEndpoint(createEndpoint())],
+      statuses,
       createDeps(() => transport),
+      selectAllEndpointsOf(...statuses),
     );
 
     await drainStreamChat(models.chat[0]);
@@ -645,9 +686,11 @@ describe("discoverProxyModels", () => {
 describe("wire format through the tunnel fetch", () => {
   test("OpenAI-compatible chat request", async () => {
     const transport = createRecordingTransport(terminatingStreamingResponse);
+    const statuses = [statusWithEndpoint(createEndpoint())];
     const models = await discoverProxyModels(
-      [statusWithEndpoint(createEndpoint())],
+      statuses,
       createDeps(() => transport),
+      selectAllEndpointsOf(...statuses),
     );
 
     await drainStreamChat(models.chat[0]);
@@ -673,20 +716,22 @@ describe("wire format through the tunnel fetch", () => {
 
   test("Anthropic chat request", async () => {
     const transport = createRecordingTransport(emptyStreamingResponse);
+    const statuses = [
+      statusWithEndpoint(
+        createEndpoint({
+          id: "azure-claude-opus-4-5",
+          name: "Azure Claude Opus 4.5",
+          apiType: "Anthropic",
+          model: "claude-opus-4-5",
+          apiBase: "https://citt.example.com/anthropic/v1",
+          timeout: 120,
+        }),
+      ),
+    ];
     const models = await discoverProxyModels(
-      [
-        statusWithEndpoint(
-          createEndpoint({
-            id: "azure-claude-opus-4-5",
-            name: "Azure Claude Opus 4.5",
-            apiType: "Anthropic",
-            model: "claude-opus-4-5",
-            apiBase: "https://citt.example.com/anthropic/v1",
-            timeout: 120,
-          }),
-        ),
-      ],
+      statuses,
       createDeps(() => transport),
+      selectAllEndpointsOf(...statuses),
     );
 
     await drainStreamChat(models.chat[0]);
@@ -708,19 +753,21 @@ describe("wire format through the tunnel fetch", () => {
 
   test("Gemini chat request uses x-goog-api-key header, not a key= query param", async () => {
     const transport = createRecordingTransport(emptyStreamingResponse);
+    const statuses = [
+      statusWithEndpoint(
+        createEndpoint({
+          id: "gemini-flash",
+          name: "Gemini Flash",
+          apiType: "Gemini",
+          model: "gemini-2.0-flash",
+          apiBase: "https://citt.example.com/gemini/v1beta",
+        }),
+      ),
+    ];
     const models = await discoverProxyModels(
-      [
-        statusWithEndpoint(
-          createEndpoint({
-            id: "gemini-flash",
-            name: "Gemini Flash",
-            apiType: "Gemini",
-            model: "gemini-2.0-flash",
-            apiBase: "https://citt.example.com/gemini/v1beta",
-          }),
-        ),
-      ],
+      statuses,
       createDeps(() => transport),
+      selectAllEndpointsOf(...statuses),
     );
 
     await drainStreamChat(models.chat[0]);
@@ -745,19 +792,21 @@ describe("wire format through the tunnel fetch", () => {
         embeddings: { float: texts.map(() => [0.1, 0.2]) },
       });
     });
+    const statuses = [
+      statusWithEndpoint(
+        createEndpoint({
+          id: "cohere-embed",
+          name: "Cohere Embed",
+          apiType: "CohereEmbed",
+          model: "embed-multilingual-v3.0",
+          apiBase: "https://citt.example.com/cohere/v2",
+        }),
+      ),
+    ];
     const models = await discoverProxyModels(
-      [
-        statusWithEndpoint(
-          createEndpoint({
-            id: "cohere-embed",
-            name: "Cohere Embed",
-            apiType: "CohereEmbed",
-            model: "embed-multilingual-v3.0",
-            apiBase: "https://citt.example.com/cohere/v2",
-          }),
-        ),
-      ],
+      statuses,
       createDeps(() => transport),
+      selectAllEndpointsOf(...statuses),
     );
 
     const embeddings = await models.embed[0].embed(["hello world"]);
@@ -788,19 +837,21 @@ describe("wire format through the tunnel fetch", () => {
         })),
       });
     });
+    const statuses = [
+      statusWithEndpoint(
+        createEndpoint({
+          id: "cohere-rerank",
+          name: "Cohere Rerank",
+          apiType: "CohereRerank",
+          model: "rerank-multilingual-v3.0",
+          apiBase: "https://citt.example.com/cohere/v2",
+        }),
+      ),
+    ];
     const models = await discoverProxyModels(
-      [
-        statusWithEndpoint(
-          createEndpoint({
-            id: "cohere-rerank",
-            name: "Cohere Rerank",
-            apiType: "CohereRerank",
-            model: "rerank-multilingual-v3.0",
-            apiBase: "https://citt.example.com/cohere/v2",
-          }),
-        ),
-      ],
+      statuses,
       createDeps(() => transport),
+      selectAllEndpointsOf(...statuses),
     );
 
     const chunks: Chunk[] = [

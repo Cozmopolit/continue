@@ -8,6 +8,10 @@ const baseMcpServerSchema = z.object({
   sourceFile: z.string().optional(), // Added during loading
   sourceSlug: z.string().optional(), // Added during loading
   connectionTimeout: z.number().gt(0).optional(),
+  // Admin default for the proxy endpoint whitelist
+  // (mcp-proxy-endpoint-selection.md): only listed endpoint ids become
+  // discovered models. Absent/empty = no endpoints (default-none).
+  includeEndpoints: z.array(z.string()).optional(),
 });
 
 const stdioMcpServerSchema = baseMcpServerSchema.extend({

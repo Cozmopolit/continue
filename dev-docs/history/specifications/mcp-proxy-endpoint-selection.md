@@ -1,6 +1,6 @@
 ﻿# MCP Proxy Endpoint Selection (Endpoint Whitelist)
 
-**Status:** Specified
+**Status:** Implementiert
 **Date:** 2026-10-24
 
 ## Problem / Motivation
@@ -143,8 +143,11 @@ New expandable "Proxy Endpoints" section on the MCP server card
 - Section header: "n of m selected" plus **Select all** / **Select none**
   bulk actions (justified at hundreds of endpoints).
 - Toggle action: compute the new id array locally, dispatch
-  `mcp/setProxyEndpointSelection`. No optimistic local state — the config
-  reload re-renders from `selectedProxyEndpointIds`.
+  `mcp/setProxyEndpointSelection`. Rendering stays props-driven (no
+  optimistic local state) — the config reload re-renders from
+  `selectedProxyEndpointIds`. Rapid successive toggles accumulate on the
+  last dispatched selection so intermediate toggles survive the stale
+  reload window.
 - Static hint line: endpoints with unsupported apiTypes never become
   models (they stay listed and toggleable; discovery keeps skipping them).
 
@@ -162,23 +165,23 @@ field, settings page, default-none semantics, layer precedence.
 
 ## Implementation Checklist
 
-- [ ] packages/config-yaml/src/schemas/mcp/index.ts: `baseMcpServerSchema`
+- [x] packages/config-yaml/src/schemas/mcp/index.ts: `baseMcpServerSchema`
       += `includeEndpoints: z.array(z.string()).optional()`
-- [ ] core/index.d.ts: `BaseInternalMCPOptions` += `includeEndpoints?: string[]`;
+- [x] core/index.d.ts: `BaseInternalMCPOptions` += `includeEndpoints?: string[]`;
       `MCPServerStatus` += `selectedProxyEndpointIds?: string[]`
-- [ ] core/util/GlobalContext.ts: `GlobalContextType` +=
+- [x] core/util/GlobalContext.ts: `GlobalContextType` +=
       `proxyEndpointSelection: { [serverId: string]: string[] }`
-- [ ] core/protocol/core.ts: add `"mcp/setProxyEndpointSelection"` message type
-- [ ] core/config/yaml/yamlToContinueConfig.ts: pass `includeEndpoints`
+- [x] core/protocol/core.ts: add `"mcp/setProxyEndpointSelection"` message type
+- [x] core/config/yaml/yamlToContinueConfig.ts: pass `includeEndpoints`
       through in `convertYamlMcpConfigToInternalMcpOptions`
-- [ ] core/config/mcpProxyModelDiscovery.ts: selection filter in
+- [x] core/config/mcpProxyModelDiscovery.ts: selection filter in
       `collectProxyEndpoints()` / `discoverProxyModels()` (signature change;
       keep existing vitest file compiling per \_IMPLEMENTATION.md phase 4)
-- [ ] core/config/profile/doLoadConfig.ts: resolve effective selection,
+- [x] core/config/profile/doLoadConfig.ts: resolve effective selection,
       decorate statuses with `selectedProxyEndpointIds`, pass into discovery
-- [ ] core/core.ts: handler `mcp/setProxyEndpointSelection`
+- [x] core/core.ts: handler `mcp/setProxyEndpointSelection`
       (persist + reloadConfig)
-- [ ] gui: "Proxy Endpoints" section on `MCPServerPreview` (rows, toggles,
+- [x] gui: "Proxy Endpoints" section on `MCPServerPreview` (rows, toggles,
       counts, bulk actions, apiType hint)
-- [ ] dev-docs/how-tos/config-yaml-models.md: document selection layers +
+- [x] dev-docs/how-tos/config-yaml-models.md: document selection layers +
       default-none semantics

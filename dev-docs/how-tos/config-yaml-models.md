@@ -89,9 +89,9 @@ mcpServers:
 Erlaubte Felder (Schema: `packages/config-yaml/src/schemas/mcp/index.ts`):
 
 - stdio: `name`, `command` (Pflicht), `args`, `env`, `cwd`, `type: stdio`,
-  `connectionTimeout`, `faviconUrl`
+  `connectionTimeout`, `faviconUrl`, `includeEndpoints`
 - HTTP: `url` (Pflicht), `type: sse | streamable-http`, `apiKey`,
-  `requestOptions`
+  `requestOptions`, `includeEndpoints`
 
 Das exakte Startkommando von CITT.MCP ist installationsabhängig (CITT-Doku
 bzw. Team fragen).
@@ -150,7 +150,43 @@ Wenn es nicht erscheint, in dieser Reihenfolge prüfen:
 4. War die Verbindung beim Config-Reload bereits aufgebaut? (Discovery läuft
    nur gegen aktive Connections — im Zweifel Fenster neu laden.)
 
-### 2.4 Grenzen von Weg A
+### 2.4 Endpoint-Auswahl (Whitelist)
+
+Nicht jeder advertised Endpoint wird automatisch ein Modell. Pro MCP-Server
+gilt eine Whitelist über `endpoint.id`s — nur gelistete Endpoints werden
+discovered. Auflösung der effektiven Auswahl (in dieser Reihenfolge):
+
+1. **User-Override** (gewinnt): Auswahl in der Settings-GUI, persistiert
+   pro Server im GlobalContext (`proxyEndpointSelection[server.id]`).
+2. **Admin-Default** (YAML): optionales Feld `includeEndpoints` am
+   `mcpServers`-Eintrag.
+3. **Nichts ausgewählt**: Fehlen beide Ebenen, wird **kein** Endpoint
+   discovered (default-none).
+
+```yaml
+mcpServers:
+  CITT:
+    command: <Startkommando CITT.MCP>
+    includeEndpoints: [<endpoint-id-1>, <endpoint-id-2>]
+```
+
+- Matching per `endpoint.id`, exakt und case-sensitiv. Einträge, die auf
+  keinen advertised Endpoint mehr zeigen, sind wirkungslos, bleiben aber
+  erhalten (reaktivieren sich, wenn der Endpoint zurückkehrt).
+- `includeEndpoints: []` ≡ weggelassen (beides heißt „nichts ausgewählt").
+- Die Auswahl liegt global am Server, nicht pro Profil/Rolle — sie deckt
+  chat/embed/rerank einheitlich ab.
+- Settings-GUI: auf der MCP-Server-Karte (Tools-Sektion) gibt es bei
+  proxy-fähigen Servern den aufklappbaren Abschnitt **Proxy Endpoints**
+  mit Toggle pro Endpoint, Zähler und Select all/none. Jeder Toggle
+  persistiert sofort und lädt die Config neu — kein Apply-Button.
+- **Rename-Falle:** Die Auswahl hängt an der Server-`id` (= `name` bei
+  YAML/JSON-Servern). Ein Rename verwaist die gespeicherte Auswahl →
+  default-none, bis neu ausgewählt wird. Legacy-Server aus config.json
+  (`experimental.modelContextProtocolServers`) werden nicht unterstützt:
+  sie bekommen positional ids und gelten immer als nichts-ausgewählt.
+
+### 2.5 Grenzen von Weg A
 
 - **Always tunnel:** entdeckte Modelle gehen niemals direkt. MCP-Verbindung
   weg ⇒ Modell weg (kein Fallback, by design).

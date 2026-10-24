@@ -1435,6 +1435,10 @@ type BaseInternalMCPOptions = {
   timeout?: number;
   requestOptions?: RequestOptions;
   sourceFile?: string;
+  // YAML admin default for the proxy endpoint whitelist
+  // (mcp-proxy-endpoint-selection.md). Only listed endpoint ids become
+  // discovered models unless the user override in GlobalContext wins.
+  includeEndpoints?: string[];
 };
 
 export type InternalStdioMcpOptions = BaseInternalMCPOptions & {
@@ -1515,6 +1519,10 @@ export type MCPServerStatus = InternalMcpOptions & {
   proxyCapabilities?: ProxyCapabilities;
   proxyEndpoints?: ProxyEndpoint[];
   proxyKey?: string;
+  // Effective proxy endpoint selection resolved in doLoadConfig
+  // (mcp-proxy-endpoint-selection.md): user override ?? includeEndpoints ?? [].
+  // Serialized to the GUI for the "Proxy Endpoints" settings section.
+  selectedProxyEndpointIds?: string[];
 };
 
 export interface ContinueUIConfig {

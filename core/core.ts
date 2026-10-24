@@ -507,6 +507,17 @@ export class Core {
       const { id, enabled } = msg.data;
       await MCPManagerSingleton.getInstance().setEnabled(id, enabled);
     });
+    on("mcp/setProxyEndpointSelection", async (msg) => {
+      // mcp-proxy-endpoint-selection.md: persist the per-user override,
+      // then reload — filtering happens at config load, no MCP reconnect.
+      const { serverId, endpointIds } = msg.data;
+      const current = this.globalContext.get("proxyEndpointSelection") ?? {};
+      this.globalContext.update("proxyEndpointSelection", {
+        ...current,
+        [serverId]: endpointIds,
+      });
+      await this.configHandler.reloadConfig("Proxy endpoint selection changed");
+    });
     on("mcp/getPrompt", async (msg) => {
       const { serverName, promptName, args } = msg.data;
       const prompt = await MCPManagerSingleton.getInstance().getPrompt(

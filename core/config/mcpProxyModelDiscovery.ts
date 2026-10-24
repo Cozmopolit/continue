@@ -156,8 +156,19 @@ export function proxyEndpointToModelDescription(
 }
 
 /**
+ * Effective proxy endpoint selection per MCP server id
+ * (mcp-proxy-endpoint-selection.md): user override (GlobalContext) ??
+ * YAML admin default (includeEndpoints) ?? none. Only listed endpoint ids
+ * become discovered models; servers missing from the map are treated as
+ * unselected (default-none). Matching is by endpoint.id, exact and
+ * case-sensitive; entries for no-longer-advertised endpoints are inert.
+ */
+export type ProxyEndpointSelection = Record<string, string[]>;
+
+/**
  * Extracts (server id, server name, endpoint, key) tuples from MCP server
  * statuses that advertise proxy support and have complete proxy data.
+ * Endpoints outside the server's effective selection are dropped.
  */
 export function collectProxyEndpoints(
   serverStatuses: Pick<
@@ -169,6 +180,7 @@ export function collectProxyEndpoints(
     | "proxyEndpoints"
     | "proxyKey"
   >[],
+  selection: ProxyEndpointSelection,
 ): {
   serverId: string;
   serverName: string;
@@ -184,12 +196,16 @@ export function collectProxyEndpoints(
         server.proxyKey !== undefined,
     )
     .flatMap((server) =>
-      server.proxyEndpoints!.map((endpoint) => ({
-        serverId: server.id,
-        serverName: server.name,
-        endpoint,
-        proxyKey: server.proxyKey!,
-      })),
+      server
+        .proxyEndpoints!.filter((endpoint) =>
+          selection[server.id]?.includes(endpoint.id),
+        )
+        .map((endpoint) => ({
+          serverId: server.id,
+          serverName: server.name,
+          endpoint,
+          proxyKey: server.proxyKey!,
+        })),
     );
 }
 
@@ -217,6 +233,7 @@ export interface ProxyModelDiscoveryDeps {
 export async function discoverProxyModels(
   serverStatuses: MCPServerStatus[],
   deps: ProxyModelDiscoveryDeps,
+  selection: ProxyEndpointSelection,
 ): Promise<Record<ProxyModelRole, BaseLLM[]>> {
   const result: Record<ProxyModelRole, BaseLLM[]> = {
     chat: [],
@@ -229,7 +246,7 @@ export async function discoverProxyModels(
     serverName,
     endpoint,
     proxyKey,
-  } of collectProxyEndpoints(serverStatuses)) {
+  } of collectProxyEndpoints(serverStatuses, selection)) {
     const role = getRoleForApiType(endpoint.apiType);
     const desc = proxyEndpointToModelDescription(
       serverName,
