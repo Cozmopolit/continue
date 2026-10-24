@@ -36,7 +36,15 @@ export function rectifySelectedModelsFromGlobalContext(
     const availableModels = continueConfig.modelsByRole[role];
 
     if (currentSelection) {
-      const match = availableModels.find((m) => m.title === currentSelection);
+      // Tolerate titles persisted with the retired U+FFFF sort prefix
+      // (mcpProxyModelDiscovery): they match the same model without it,
+      // and the selection is rewritten in the new form below.
+      const legacySelection = currentSelection.startsWith("\\uFFFF")
+        ? currentSelection.slice(1)
+        : currentSelection;
+      const match = availableModels.find(
+        (m) => m.title === currentSelection || m.title === legacySelection,
+      );
       if (match) {
         newModel = match;
       }

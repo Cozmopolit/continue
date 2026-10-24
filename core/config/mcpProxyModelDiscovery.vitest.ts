@@ -114,8 +114,8 @@ describe("proxyEndpointToModelDescription", () => {
     );
 
     expect(desc).toEqual({
-      // title uses endpoint.id for provider disambiguation; U+FFFF prefix for sort order
-      title: "\uFFFF[CITT] azure-gpt-4o",
+      // title uses endpoint.id for provider disambiguation
+      title: "[CITT] azure-gpt-4o",
       provider: "openai",
       underlyingProviderName: "openai",
       // model is endpoint.id (not endpoint.model) for CITT proxy resolution
@@ -172,14 +172,13 @@ describe("proxyEndpointToModelDescription", () => {
     ).toBe("cohere");
   });
 
-  test("prefixes title with U+FFFF + server name and uses endpoint.id", () => {
+  test("prefixes title with server name and uses endpoint.id", () => {
     const desc = proxyEndpointToModelDescription(
       "My Server",
       createEndpoint({ id: "my-endpoint-id" }),
       "key",
     );
-    // U+FFFF prefix ensures discovered models sort after manual ones
-    expect(desc?.title).toBe("\uFFFF[My Server] my-endpoint-id");
+    expect(desc?.title).toBe("[My Server] my-endpoint-id");
   });
 
   test("omits requestOptions when timeout is undefined", () => {
@@ -649,7 +648,7 @@ describe("discoverProxyModels", () => {
 
     expect(seenServerIds).toEqual(["citt-mcp"]);
     expect(models.chat).toHaveLength(1);
-    expect(models.chat[0].title).toBe("\uFFFF[CITT] azure-gpt-4o");
+    expect(models.chat[0].title).toBe("[CITT] azure-gpt-4o");
   });
 
   test("skips endpoints whose connection cannot be resolved (no tunnel, no model)", async () => {

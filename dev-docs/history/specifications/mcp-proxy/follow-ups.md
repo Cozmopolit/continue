@@ -49,3 +49,8 @@ After fixes, verify:
 - [ ] [CITT] models appear after manual models
 - [ ] Alphabetical order within each group
 - [ ] No duplicate entries
+
+## Issue #1c: Sort Prefix Removed Again
+
+**Status:** ✅ Fixed  
+**Fix:** The `\uFFFF` title prefix (Issue #1) was removed — it existed to sort the full discovered-model list behind manual models, which the endpoint whitelist (mcp-proxy-endpoint-selection.md) made unnecessary. Persisted selections carrying the old prefixed titles are matched tolerantly in `rectifySelectedModelsFromGlobalContext` and rewritten in the new form on load.

@@ -128,10 +128,7 @@ export function proxyEndpointToModelDescription(
   return {
     // Use endpoint.id in title so users can distinguish providers
     // (e.g., azure-claude-opus vs anthropic-claude-opus vs openrouter-claude-opus)
-    // U+FFFF prefix: invisible noncharacter that localeCompare() sorts after
-    // all real letters, so discovered models appear after manually configured
-    // ones in the GUI's alphabetically sorted model picker.
-    title: `\uFFFF[${serverName}] ${endpoint.id}`,
+    title: `[${serverName}] ${endpoint.id}`,
     provider,
     underlyingProviderName: provider,
     // Use endpoint.id (not endpoint.model) so the CITT proxy can resolve

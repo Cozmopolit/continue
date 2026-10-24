@@ -106,16 +106,16 @@ ein Server ohne Proxy-Fähigkeit liefert schlicht keine zusätzlichen Modelle.
 Pro advertised Endpoint entsteht automatisch ein Modell
 (`core/config/mcpProxyModelDiscovery.ts`):
 
-| CITT-Feld         | Continue-Feld                        | Bemerkung                                                                                                    |
-| ----------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `id`              | `model` **und** Titel-Suffix         | `model: <endpoint.id>` ist der Selektor, den der Proxy ausliest — nicht veränderbar                          |
-| `name`            | —                                    | Titel = `[<MCP-Servername>] <endpoint.id>`, mit unsichtbarem U+FFFF davor (sortiert hinter manuelle Modelle) |
-| `apiType`         | `provider`                           | Mapping siehe unten                                                                                          |
-| `apiBase`         | `apiBase`                            | wird auf trailing `/` normalisiert; Anthropic bekommt `/v1/`, Gemini `/v1beta/` ergänzt, falls fehlend       |
-| `timeout`         | `requestOptions.timeout` (Sekunden)  |                                                                                                              |
-| `contextLimit`    | `contextLength`                      | nur wenn > 0                                                                                                 |
-| `maxOutputTokens` | `defaultCompletionOptions.maxTokens` | nur wenn > 0                                                                                                 |
-| `proxy/key`       | `apiKey`                             | automatisch — nie selbst ins YAML schreiben                                                                  |
+| CITT-Feld         | Continue-Feld                        | Bemerkung                                                                                              |
+| ----------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `id`              | `model` **und** Titel-Suffix         | `model: <endpoint.id>` ist der Selektor, den der Proxy ausliest — nicht veränderbar                    |
+| `name`            | —                                    | Titel = `[<MCP-Servername>] <endpoint.id>`                                                             |
+| `apiType`         | `provider`                           | Mapping siehe unten                                                                                    |
+| `apiBase`         | `apiBase`                            | wird auf trailing `/` normalisiert; Anthropic bekommt `/v1/`, Gemini `/v1beta/` ergänzt, falls fehlend |
+| `timeout`         | `requestOptions.timeout` (Sekunden)  |                                                                                                        |
+| `contextLimit`    | `contextLength`                      | nur wenn > 0                                                                                           |
+| `maxOutputTokens` | `defaultCompletionOptions.maxTokens` | nur wenn > 0                                                                                           |
+| `proxy/key`       | `apiKey`                             | automatisch — nie selbst ins YAML schreiben                                                            |
 
 apiType-Mapping:
 

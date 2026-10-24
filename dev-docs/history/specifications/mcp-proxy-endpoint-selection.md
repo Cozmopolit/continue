@@ -140,8 +140,16 @@ New expandable "Proxy Endpoints" section on the MCP server card
   secondary text) + apiType badge.
 - `ToggleSwitch` per row reflecting membership in
   `server.selectedProxyEndpointIds`.
-- Section header: "n of m selected" plus **Select all** / **Select none**
-  bulk actions (justified at hundreds of endpoints).
+- Section styled after `ToolPoliciesGroup` (card, expand header, hover rows)
+  so it blends into the Tools page; header badge shows `n/m` (bare `m` when
+  all are selected, mirroring the tools badge).
+- Display-only filter input atop the rows: case-insensitive substring match
+  on endpoint id and name narrows the listed rows; the selection itself is
+  untouched (finding endpoints at hundreds of entries).
+- Header master toggle as the bulk action (justified at hundreds of
+  endpoints): on when any visible endpoint is selected; toggling clears or
+  selects the visible endpoints — all endpoints when no filter is active,
+  the matching subset while filtered.
 - Toggle action: compute the new id array locally, dispatch
   `mcp/setProxyEndpointSelection`. Rendering stays props-driven (no
   optimistic local state) — the config reload re-renders from
