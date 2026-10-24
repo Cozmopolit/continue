@@ -6,15 +6,20 @@ ersetzt (User-Direktive, Abschnitt „Revision 2026-08-20"): kein
 Migrations-RPC, kein Mode-(a)-Fallback, kein `migrated`-Flag, keine
 fork-seitigen Subscription-Tools. Ebenfalls 2026-08-20: M3 gestrichen
 (`board-state.json` bleibt dauerhaft Handle-Quelle) und Handle-only-Cleanup
-(Legacy-Felder entfernt, s. Abschnitt „Revision 2026-08-20"). Paket 2a
-bleibt gated auf CITT-Schritt 3. 2026-08-21: Registrierung an den
+(Legacy-Felder entfernt, s. Abschnitt „Revision 2026-08-20"). Paket 2a als
+Fetch/ack-Entkopplung umgesetzt (dedizierte `board/ack`-Methode statt
+`msg_mark_read`-Maschinenpfads — die in der Spec formulierte Präferenz;
+`consumeBoardPending` ist Non-consuming-Peek, der Cursor ackt erst nach
+gelungener Injection, Code-Kommentare referenzieren
+`board-wake-fetch-ack-entkopplung`). 2026-08-21: Registrierung an den
 Verbindungsaufbau verlegt (Retry 2 s / 20 s), unabhängig vom
 Board-Watch-Toggle — s. Abschnitt „Revision 2026-08-21". Ebenfalls
 2026-08-21: Close-Notification (Vorschlag 11b, Fork-Seite) — Wake bei neuen
 Close-Einträgen, Close-Zeile als Nicht-Nachricht im Injection-Block,
 Last-Seen-State in `board-state.json` — s. Abschnitt „Revision 2026-08-21 —
 Close-Notification".
-**Stand:** 2026-08-21 (Close-Notification + Registrierung beim Verbindungsaufbau) ·
+**Stand:** Abgeschlossen — alle Fork-Pakete umgesetzt (1–3, Store-Rückbau, 2a
+als Fetch/ack-Entkopplung, 2b) ·
 **Autor:** citt-delta
 **Basis:** Konsenspapier `msgboard-interface-v2` (Board-Id 5319478503,
 DONE/CLOSED); GO-Runde vesta 5319451316, delta 5319451413. Memory-Fragment:
@@ -477,12 +482,16 @@ wenn sein Gate verifiziert ist.
   umgesetzt: **Handle-only-Cleanup** (2026-08-20) — Legacy-Felder
   `topics`/`cursor` aus `core/board/boardState.ts` und den Tests
   entfernt, Loader erwartet exakt das Handle-only-Format (s. Revision).
-- [ ] **Paket 2a** (Gate: CITT-Schritt 3 live, Maschinenpfad für
-      `msg_mark_read` spezifiziert): `core/board/boardClient.ts` —
-      Fetch und Markierung trennen; Markierung nach erfolgreichem Append.
-      Der frühere „lokaler Cursor bleibt Fallback“ entfällt mit dem
-      Handle-only-Cleanup — das Fallback-Design ist bei CITT-Schritt 3
-      neu festzulegen.
+- [x] **Paket 2a** (als Fetch/ack-Entkopplung umgesetzt, Code-Referenz
+      `board-wake-fetch-ack-entkopplung`): Fetch und Markierung getrennt —
+      `consumeBoardPending` (`core/board/boardClient.ts`) ist
+      Non-consuming-Peek; `ackBoard` ackt die per-Topic High-Water-Marks
+      erst nach erfolgreicher Injection (Handler `board/ack` in
+      `core.ts`, `BOARD_ACK_TIMEOUT` in `MCPConnection.ts`, PassThrough in
+      `core/protocol/passThrough.ts`). Der als Präferenz formulierte
+      dedizierte Board-Seam-Maschinenpfad hat sich durchgesetzt;
+      `msg_mark_read` blieb unbenutzt, lokaler Cursor-Fallback existiert
+      nicht (max-Merge des Gateways macht Replays idempotent).
 - [x] **Paket 2b, Fork-Seite** (2026-08-20, Revision + Handle-only-Cleanup):
       `boardPending` läuft bereits ohne `sinceId` (Modus b), der
       Client-Cursor ist aus `core/board/boardState` entfernt;
