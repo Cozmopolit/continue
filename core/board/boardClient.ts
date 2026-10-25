@@ -29,7 +29,7 @@ export function findBoardConnection() {
 /** Structural type for the board gateway surface this module drives. */
 type BoardConnection = NonNullable<ReturnType<typeof findBoardConnection>>;
 
-const EMPTY_RESULT: BoardConsumeResult = { messages: [], latestByTopic: {} };
+const EMPTY_RESULT: BoardConsumeResult = { messages: [], latestByTopic: [] };
 
 // Board handle registration at connection setup (msgboard-v2-fork-packages.md,
 // Revision 2026-08-21): identity is infrastructure, not a feature — the
@@ -172,17 +172,29 @@ async function diffClosedTopics(
   result: BoardPendingResult,
 ): Promise<BoardConsumeResult> {
   const closedTopics = result.closedTopics ?? [];
-  const seen = new Set(state.closedTopicsSeen ?? []);
-  const newClosedTopics = closedTopics.filter((topic) => !seen.has(topic));
+  // Board-qualified identity is (board, topic) — topic names are unique per
+  // board only, and the same topic name will typically exist on several
+  // boards at once (allgemein, to-<handle>). In-memory keys are
+  // `${board}:${topic}` strings; board ids are registered names without
+  // `:`, so the split at the first `:` is unambiguous (title may carry `:`).
+  const seenKeys = new Set(
+    (state.closedTopicsSeen ?? []).map((ref) => `${ref.board}:${ref.topic}`),
+  );
+  const newClosedTopics = closedTopics.filter(
+    (ref) => !seenKeys.has(`${ref.board}:${ref.topic}`),
+  );
 
-  const newSeen = new Set(closedTopics);
+  const newSeenKeys = new Set(
+    closedTopics.map((ref) => `${ref.board}:${ref.topic}`),
+  );
   const unchanged =
-    newSeen.size === seen.size && [...newSeen].every((t) => seen.has(t));
+    newSeenKeys.size === seenKeys.size &&
+    [...newSeenKeys].every((key) => seenKeys.has(key));
   if (!unchanged) {
     try {
       await saveBoardState(ide, {
         ...state,
-        closedTopicsSeen: newSeen.size > 0 ? [...newSeen] : undefined,
+        closedTopicsSeen: closedTopics.length > 0 ? closedTopics : undefined,
       });
     } catch (e) {
       console.warn(

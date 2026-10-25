@@ -135,26 +135,58 @@ describe("loadBoardState", () => {
 });
 
 describe("loadBoardState — closedTopicsSeen (V11b close notification)", () => {
-  it("parses a valid closedTopicsSeen list", async () => {
-    writeStateFile(
-      JSON.stringify({ handle: "delta", closedTopicsSeen: ["a", "b"] }),
-    );
-    expect(await loadBoardState(wsIde())).toEqual({
-      handle: "delta",
-      closedTopicsSeen: ["a", "b"],
-    });
-  });
-
-  it("filters invalid entries down to non-empty strings", async () => {
+  it("parses a valid closedTopicsSeen list of board-qualified refs", async () => {
     writeStateFile(
       JSON.stringify({
         handle: "delta",
-        closedTopicsSeen: ["a", 42, "", "   ", null, "b"],
+        closedTopicsSeen: [
+          { board: "github", topic: "a" },
+          { board: "memory", topic: "b" },
+        ],
       }),
     );
     expect(await loadBoardState(wsIde())).toEqual({
       handle: "delta",
-      closedTopicsSeen: ["a", "b"],
+      closedTopicsSeen: [
+        { board: "github", topic: "a" },
+        { board: "memory", topic: "b" },
+      ],
+    });
+  });
+
+  it("drops legacy topic-only string entries (pre-v2 migration, no BC window)", async () => {
+    // board-payload-v2-fork-compat.md §4: plain string entries are the
+    // pre-v2 shape and are discarded on load — a re-close simply wakes once
+    // on the next peek; the next save rewrites the file in {board, topic}
+    // format.
+    writeStateFile(
+      JSON.stringify({ handle: "delta", closedTopicsSeen: ["a", "b"] }),
+    );
+    expect(await loadBoardState(wsIde())).toEqual({ handle: "delta" });
+  });
+
+  it("filters invalid entries down to well-formed refs", async () => {
+    writeStateFile(
+      JSON.stringify({
+        handle: "delta",
+        closedTopicsSeen: [
+          { board: "github", topic: "a" },
+          42,
+          "legacy-str",
+          { board: "", topic: "x" },
+          { board: "memory" },
+          { topic: "y" },
+          null,
+          { board: "memory", topic: "b" },
+        ],
+      }),
+    );
+    expect(await loadBoardState(wsIde())).toEqual({
+      handle: "delta",
+      closedTopicsSeen: [
+        { board: "github", topic: "a" },
+        { board: "memory", topic: "b" },
+      ],
     });
   });
 
@@ -169,7 +201,7 @@ describe("loadBoardState — closedTopicsSeen (V11b close notification)", () => 
       JSON.stringify({
         handle: "delta",
         topics: ["t1"],
-        closedTopicsSeen: ["a"],
+        closedTopicsSeen: [{ board: "github", topic: "a" }],
       }),
     );
     expect(await loadBoardState(wsIde())).toBeUndefined();
@@ -197,7 +229,10 @@ describe("saveBoardState", () => {
   });
 
   it("round-trips through loadBoardState", async () => {
-    const state = { handle: "delta", closedTopicsSeen: ["a"] };
+    const state = {
+      handle: "delta",
+      closedTopicsSeen: [{ board: "github", topic: "a" }],
+    };
     await saveBoardState(wsIde(), state);
     expect(await loadBoardState(wsIde())).toEqual(state);
   });

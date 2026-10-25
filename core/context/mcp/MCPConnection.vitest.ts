@@ -787,6 +787,7 @@ describe("MCPConnection", () => {
         });
 
     const wireMessage = (overrides: Record<string, unknown>) => ({
+      board: "github",
       topic: "board-etikette",
       id: 1,
       from: "delta",
@@ -802,7 +803,9 @@ describe("MCPConnection", () => {
           wireMessage({ id: 1, re: null }),
           wireMessage({ id: 2, re: 5296779803 }),
         ],
-        latestByTopic: { "board-etikette": 2 },
+        latestByTopic: [
+          { board: "github", topic: "board-etikette", latestId: 2 },
+        ],
       });
       const conn = new MCPConnection(options);
 
@@ -815,7 +818,7 @@ describe("MCPConnection", () => {
     it("sends no params (server-resolved subscriptions), bounded by the board timeout", async () => {
       const requestSpy = mockBoardRequest({
         messages: [],
-        latestByTopic: {},
+        latestByTopic: [],
       });
       const conn = new MCPConnection(options);
 

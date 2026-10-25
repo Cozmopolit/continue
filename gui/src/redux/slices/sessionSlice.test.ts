@@ -1008,6 +1008,7 @@ describe("sessionSlice newSession board reset", () => {
     board: {
       messages: [
         {
+          board: "github",
           topic: "t",
           id: 1,
           from: "a",
@@ -1019,8 +1020,9 @@ describe("sessionSlice newSession board reset", () => {
       droppedCount: 1,
       omittedTotal: 1,
       omittedOldestId: 3,
-      tooLargeIds: [5],
-      ackByTopic: { t: 5 },
+      omittedRef: { board: "github", topic: "t" },
+      tooLargeIds: ["github:5"],
+      ackByTopic: { "github:t": 5 },
       lastFetchAt: 123,
       closedTopicsNotified: [],
       deliveredIds: [],
@@ -1038,6 +1040,7 @@ describe("sessionSlice newSession board reset", () => {
       droppedCount: 0,
       omittedTotal: 0,
       omittedOldestId: undefined,
+      omittedRef: undefined,
       tooLargeIds: [],
       ackByTopic: {},
       lastFetchAt: undefined,

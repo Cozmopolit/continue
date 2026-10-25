@@ -47,6 +47,7 @@ import {
   boardInjectionRule,
   renderBoardInjectionBlock,
   shouldFetchBoard,
+  splitBoardTopicKey,
 } from "../../util/boardInjection";
 import { fileUriToNativePath } from "../../util/fileUriToNativePath";
 import { callToolById } from "./callToolById";
@@ -409,7 +410,13 @@ export const streamNormalInput = createAsyncThunk<
     // turns return above without acking, so an undelivered block stays
     // pending and is re-delivered on the next fetch.
     const boardAcks = Object.entries(getState().session.board.ackByTopic).map(
-      ([topic, upToCommentId]) => ({ topic, upToCommentId }),
+      ([key, upToCommentId]) => {
+        // Keys are `${board}:${topic}` (board-payload-v2-fork-compat.md);
+        // board ids may themselves contain `:` (`board:home`), so the split
+        // is at the LAST `:` (topics do not end with one in practice).
+        const { board, topic } = splitBoardTopicKey(key);
+        return { board, topic, upToCommentId };
+      },
     );
     if (boardAcks.length > 0) {
       void ackBoardMessages(extra.ideMessenger, boardAcks);

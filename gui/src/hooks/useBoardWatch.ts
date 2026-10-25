@@ -1,5 +1,5 @@
 ﻿import { JSONContent } from "@tiptap/core";
-import { InputModifiers } from "core";
+import { BoardTopicRef, InputModifiers } from "core";
 import { useContext, useEffect, useRef } from "react";
 import { useStore } from "react-redux";
 import { useMainEditor } from "../components/mainInput/TipTapEditor/MainEditorProvider";
@@ -46,9 +46,14 @@ const WAKE_MODIFIERS: InputModifiers = {
  */
 function buildWakeDoc(
   hasMessages: boolean,
-  newClosedTopics: string[],
+  newClosedTopics: BoardTopicRef[],
 ): JSONContent {
-  const closeList = newClosedTopics.map((t) => `'${t}'`).join(", ");
+  // Board-payload-v2-fork-compat.md: refs are (board, topic) — the
+  // user-visible close list keeps the board prefix so the same topic name
+  // on two boards stays distinguishable.
+  const closeList = newClosedTopics
+    .map((ref) => `'${ref.board}:${ref.topic}'`)
+    .join(", ");
   let text: string;
   if (hasMessages && newClosedTopics.length > 0) {
     text = `[board-wake] Neue Nachrichten in subscribed Topics; außerdem Topic-Close: ${closeList} geschlossen (Injection oben im Kontext). Prüfen; bei Nichtbedarf diesen Run sofort beenden.`;
@@ -172,7 +177,11 @@ export function useBoardWatch() {
       if (!editor || hasValidEditorContent(editor.getJSON())) {
         return;
       }
-      const result = await fetchBoardPending(dispatch, ideMessenger);
+      const result = await fetchBoardPending(
+        dispatch,
+        ideMessenger,
+        () => store.getState() as RootState,
+      );
       // Close notification (msgboard-v2-fork-packages.md, Revision
       // 2026-08-21): fresh topic closes wake exactly like messages —
       // `newClosedTopics` is the core-side last-seen diff.

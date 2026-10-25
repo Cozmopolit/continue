@@ -32,7 +32,7 @@ const mockGetInstance = vi.mocked(MCPManagerSingleton.getInstance);
 
 const mockIde = {} as unknown as IDE;
 
-const EMPTY_RESULT: BoardPendingResult = { messages: [], latestByTopic: {} };
+const EMPTY_RESULT: BoardPendingResult = { messages: [], latestByTopic: [] };
 
 function makeConnection({
   status = "connected",
@@ -70,7 +70,8 @@ const state = (overrides: Partial<BoardState> = {}): BoardState => ({
   ...overrides,
 });
 
-const message = (id: number) => ({
+const message = (id: number, board = "github") => ({
+  board,
   topic: "t1",
   id,
   from: "home-citt",
@@ -145,7 +146,7 @@ describe("consumeBoardPending", () => {
     mockLoad.mockResolvedValue(state());
     const result: BoardPendingResult = {
       messages: [message(150)],
-      latestByTopic: { t1: 150 },
+      latestByTopic: [{ board: "github", topic: "t1", latestId: 150 }],
     };
     const boardPending = vi.fn().mockResolvedValue(result);
     const boardRegister = vi
@@ -338,70 +339,98 @@ describe("registerBoardIdentity", () => {
 });
 
 describe("consumeBoardPending — close notification (diffClosedTopics)", () => {
-  // Close notification (msgboard-v2-fork-packages.md, Revision 2026-08-21):
-  // the gateway lists ALL subscribed closed topics on every response (state
-  // listing) — core diffs against the board-state last-seen set, reports
-  // only fresh entries and persists the new seen set.
-  const closedResult = (closedTopics?: string[]): BoardPendingResult => ({
+  // Close notification (msgboard-v2-fork-packages.md, Revision 2026-08-21;
+  // board-payload-v2-fork-compat.md): the gateway lists ALL subscribed
+  // closed topics on every response (state listing), identity is
+  // (board, topic) — core diffs against the board-state last-seen set,
+  // reports only fresh entries and persists the new seen set.
+  const ref = (topic: string, board = "github") => ({ board, topic });
+  const closedResult = (
+    closedTopics?: { board: string; topic: string }[],
+  ): BoardPendingResult => ({
     messages: [],
-    latestByTopic: { t1: 10 },
+    latestByTopic: [{ board: "github", topic: "t1", latestId: 10 }],
     ...(closedTopics ? { closedTopics } : {}),
   });
 
   it("reports new closed topics and persists the seen state", async () => {
     mockLoad.mockResolvedValue(state());
-    const boardPending = vi.fn().mockResolvedValue(closedResult(["a", "b"]));
+    const boardPending = vi
+      .fn()
+      .mockResolvedValue(closedResult([ref("a"), ref("b")]));
     setConnections(makeConnection({ boardPending }));
 
     await expect(consumeBoardPending(mockIde)).resolves.toEqual({
-      ...closedResult(["a", "b"]),
-      newClosedTopics: ["a", "b"],
+      ...closedResult([ref("a"), ref("b")]),
+      newClosedTopics: [ref("a"), ref("b")],
     });
     expect(mockSave).toHaveBeenCalledWith(
       mockIde,
-      state({ closedTopicsSeen: ["a", "b"] }),
+      state({ closedTopicsSeen: [ref("a"), ref("b")] }),
     );
   });
 
   it("does not re-report already-seen closes and does not rewrite unchanged state", async () => {
-    mockLoad.mockResolvedValue(state({ closedTopicsSeen: ["a"] }));
-    const boardPending = vi.fn().mockResolvedValue(closedResult(["a"]));
+    mockLoad.mockResolvedValue(state({ closedTopicsSeen: [ref("a")] }));
+    const boardPending = vi.fn().mockResolvedValue(closedResult([ref("a")]));
     setConnections(makeConnection({ boardPending }));
 
     await expect(consumeBoardPending(mockIde)).resolves.toEqual(
-      closedResult(["a"]),
+      closedResult([ref("a")]),
     );
     expect(mockSave).not.toHaveBeenCalled();
   });
 
   it("reports only the unseen entries when the closed set grows", async () => {
-    mockLoad.mockResolvedValue(state({ closedTopicsSeen: ["a"] }));
-    const boardPending = vi.fn().mockResolvedValue(closedResult(["a", "b"]));
+    mockLoad.mockResolvedValue(state({ closedTopicsSeen: [ref("a")] }));
+    const boardPending = vi
+      .fn()
+      .mockResolvedValue(closedResult([ref("a"), ref("b")]));
     setConnections(makeConnection({ boardPending }));
 
     const result = await consumeBoardPending(mockIde);
-    expect(result.newClosedTopics).toEqual(["b"]);
+    expect(result.newClosedTopics).toEqual([ref("b")]);
     expect(mockSave).toHaveBeenCalledWith(
       mockIde,
-      state({ closedTopicsSeen: ["a", "b"] }),
+      state({ closedTopicsSeen: [ref("a"), ref("b")] }),
+    );
+  });
+
+  it("treats the same topic name on a second board as a distinct entry", async () => {
+    // Multi-board identity (board-payload-v2-fork-compat.md): github:a and
+    // memory:a are different closes — a seen mark on one must not suppress
+    // the other.
+    mockLoad.mockResolvedValue(state({ closedTopicsSeen: [ref("a")] }));
+    const boardPending = vi
+      .fn()
+      .mockResolvedValue(closedResult([ref("a"), ref("a", "memory")]));
+    setConnections(makeConnection({ boardPending }));
+
+    const result = await consumeBoardPending(mockIde);
+    expect(result.newClosedTopics).toEqual([ref("a", "memory")]);
+    expect(mockSave).toHaveBeenCalledWith(
+      mockIde,
+      state({ closedTopicsSeen: [ref("a"), ref("a", "memory")] }),
     );
   });
 
   it("drops the seen-mark of reopened topics", async () => {
-    mockLoad.mockResolvedValue(state({ closedTopicsSeen: ["a", "b"] }));
-    const boardPending = vi.fn().mockResolvedValue(closedResult(["a"]));
+    mockLoad.mockResolvedValue(
+      state({ closedTopicsSeen: [ref("a"), ref("b")] }),
+    );
+    const boardPending = vi.fn().mockResolvedValue(closedResult([ref("a")]));
     setConnections(makeConnection({ boardPending }));
 
     const result = await consumeBoardPending(mockIde);
     expect(result.newClosedTopics).toBeUndefined();
     expect(mockSave).toHaveBeenCalledWith(
       mockIde,
-      state({ closedTopicsSeen: ["a"] }),
+      state({ closedTopicsSeen: [ref("a")] }),
     );
   });
 
   it("wipes the seen state when no topics are closed anymore", async () => {
-    mockLoad.mockResolvedValue(state({ closedTopicsSeen: ["a"] }));
+    mockLoad.mockResolvedValue(state({ closedTopicsSeen: [ref("a")] }));
     const boardPending = vi.fn().mockResolvedValue(closedResult(undefined));
     setConnections(makeConnection({ boardPending }));
 
@@ -413,11 +442,11 @@ describe("consumeBoardPending — close notification (diffClosedTopics)", () => 
   it("keeps delivering the diff when persistence fails (best-effort)", async () => {
     mockLoad.mockResolvedValue(state());
     mockSave.mockRejectedValue(new Error("disk full"));
-    const boardPending = vi.fn().mockResolvedValue(closedResult(["a"]));
+    const boardPending = vi.fn().mockResolvedValue(closedResult([ref("a")]));
     setConnections(makeConnection({ boardPending }));
 
     const result = await consumeBoardPending(mockIde);
-    expect(result.newClosedTopics).toEqual(["a"]);
+    expect(result.newClosedTopics).toEqual([ref("a")]);
     expect(console.warn).toHaveBeenCalledWith(
       expect.stringContaining("close-seen state not persisted"),
     );

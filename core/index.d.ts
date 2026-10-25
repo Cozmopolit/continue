@@ -2011,9 +2011,11 @@ export type RuleSource =
   | "board";
 
 // ---------- Board auto-topic-injection (board-auto-topic-injection.md) ----------
-// Contract v1.2 with the CITT side (stateless board gateway): one message of a
-// subscribed MsgBoard topic as delivered by `board/pending`.
+// Contract v2 (board-payload-v2-fork-compat.md): multi-board aggregation over
+// all registered CITT boards. Message identity is (board, id), topic identity
+// is (board, topic) — ids and topic names are unique per board only.
 export interface BoardMessage {
+  board: string;
   topic: string;
   id: number;
   from: string;
@@ -2023,17 +2025,31 @@ export interface BoardMessage {
   body: string;
 }
 
+// Board-qualified topic reference (emptyTopics/closedTopics in `board/pending`,
+// newClosedTopics in the fork-computed consume diff).
+export interface BoardTopicRef {
+  board: string;
+  topic: string;
+}
+
 // Result of `board/pending {topics, sinceId?}`. `sinceId` omitted = init mode
 // (no messages, only latestByTopic). `latestByTopic` always carries the true
 // highest comment id per topic (cap-independent); an absent entry means the
 // topic does not exist — unambiguously, because existing-but-empty topics are
-// reported in `emptyTopics` (additive contract annex 5291256996).
+// reported in `emptyTopics` (additive contract annex 5291256996). Declared for
+// contract completeness — the fork currently does not consume it (cursor
+// semantics live server-side since msgboard-v2-fork-packages.md).
 export interface BoardPendingResult {
   messages: BoardMessage[];
-  latestByTopic: Record<string, number>;
+  latestByTopic: { board: string; topic: string; latestId: number }[];
   /** Existing topics without any comments (optional, absent on older builds). */
-  emptyTopics?: string[];
-  omitted?: { count: number; oldestOmittedId: number };
+  emptyTopics?: BoardTopicRef[];
+  omitted?: {
+    count: number;
+    oldestOmittedId: number;
+    board: string;
+    topic: string;
+  };
   warning?: string;
   /**
    * Subscribed topics currently closed (V11b close notification,
@@ -2041,7 +2057,7 @@ export interface BoardPendingResult {
    * when nothing is closed — the fork diffs this list against its last-seen
    * state in board-state.json.
    */
-  closedTopics?: string[];
+  closedTopics?: BoardTopicRef[];
 }
 
 // Fork-side consumption result (msgboard-v2-fork-packages.md, Revision
@@ -2051,14 +2067,15 @@ export interface BoardPendingResult {
 // `.continue/board-state.json`); absent when nothing is new. Not part of the
 // wire format — added by core's consumeBoardPending.
 export type BoardConsumeResult = BoardPendingResult & {
-  newClosedTopics?: string[];
+  newClosedTopics?: BoardTopicRef[];
 };
 
 // Fetch/ack decoupling (board-wake-fetch-ack-entkopplung): `board/pending`
 // is a non-consuming peek; the per-topic consumption cursor advances only
-// through `board/ack`. One ack entry = a monotone topic high-water mark; the
-// gateway max-merges, so replays are idempotent.
+// through `board/ack`. One ack entry = a monotone per-(board, topic)
+// high-water mark; the gateway max-merges, so replays are idempotent.
 export interface BoardAck {
+  board: string;
   topic: string;
   upToCommentId: number;
 }

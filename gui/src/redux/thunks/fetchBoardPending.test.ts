@@ -12,6 +12,7 @@ import { fetchBoardPending } from "./fetchBoardPending";
 // watcher.
 
 const BOARD_MESSAGE: BoardMessage = {
+  board: "github",
   topic: "board-wake-mode",
   id: 5305000001,
   from: "home-citt",
@@ -22,7 +23,9 @@ const BOARD_MESSAGE: BoardMessage = {
 
 const BOARD_RESULT: BoardPendingResult = {
   messages: [BOARD_MESSAGE],
-  latestByTopic: { "board-wake-mode": 5305000001 },
+  latestByTopic: [
+    { board: "github", topic: "board-wake-mode", latestId: 5305000001 },
+  ],
 };
 
 afterEach(() => {
@@ -119,7 +122,7 @@ describe("fetchBoardPending — close notification", () => {
     const messenger = new MockIdeMessenger();
     const withCloses: BoardConsumeResult = {
       ...BOARD_RESULT,
-      newClosedTopics: ["some-topic"],
+      newClosedTopics: [{ board: "github", topic: "some-topic" }],
     };
     messenger.responses["board/consumePending"] = withCloses;
     const dispatch = vi.fn();

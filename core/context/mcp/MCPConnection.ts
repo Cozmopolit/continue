@@ -122,10 +122,15 @@ const TranscriptDumpResultSchema = z.object({
   ok: z.boolean().optional(),
 });
 
-// Contract v1.2 (stateless CITT board gateway). sinceId omitted = init mode.
+// Contract v2 (board-payload-v2-fork-compat.md): multi-board aggregation
+// over all registered CITT boards (spec 05 step 5.2, server-side since
+// 7adcb07d). Message/topic identity is (board, topic), message id identity
+// is (board, id) — ids are only monotonic within one board. sinceId omitted
+// = init mode.
 const BoardPendingSchema = z.object({
   messages: z.array(
     z.object({
+      board: z.string(),
       topic: z.string(),
       id: z.number(),
       from: z.string(),
@@ -142,14 +147,29 @@ const BoardPendingSchema = z.object({
       body: z.string(),
     }),
   ),
-  latestByTopic: z.record(z.string(), z.number()),
+  latestByTopic: z.array(
+    z.object({
+      board: z.string(),
+      topic: z.string(),
+      latestId: z.number(),
+    }),
+  ),
   // Additive contract annex (5291256996): existing topics without comments.
-  emptyTopics: z.array(z.string()).optional(),
+  emptyTopics: z
+    .array(z.object({ board: z.string(), topic: z.string() }))
+    .optional(),
   // V11b close notification (msgboard-v2-fork-packages.md, Revision
   // 2026-08-21): subscribed topics currently closed; absent when none.
-  closedTopics: z.array(z.string()).optional(),
+  closedTopics: z
+    .array(z.object({ board: z.string(), topic: z.string() }))
+    .optional(),
   omitted: z
-    .object({ count: z.number(), oldestOmittedId: z.number() })
+    .object({
+      count: z.number(),
+      oldestOmittedId: z.number(),
+      board: z.string(),
+      topic: z.string(),
+    })
     .optional(),
   warning: z.string().optional(),
 });

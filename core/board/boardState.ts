@@ -2,13 +2,15 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
-import { IDE } from "..";
+import { BoardTopicRef, IDE } from "..";
 
 // MsgBoard (msgboard-v2-fork-packages.md): per-workspace board identity.
 // Subscriptions and cursors live SERVER-SIDE (managed via CITT's
 // subscription tools); this file is the handle source for `board/register`
 // and additionally carries the close-notification last-seen state
-// (`closedTopicsSeen`, Revision 2026-08-21 "Close-Notification"). The loader
+// (`closedTopicsSeen`, Revision 2026-08-21 "Close-Notification"; format
+// `{board, topic}[]` since board-payload-v2-fork-compat.md — legacy
+// topic-only string entries are dropped on load, no BC window). The loader
 // rejects the removed legacy `{ topics, cursor }` shape without a
 // compatibility window (cutover is the consistent deploy snapshot).
 
@@ -18,11 +20,13 @@ export const BOARD_STATE_FILE_NAME = "board-state.json";
 export interface BoardState {
   handle: string;
   /**
-   * Close-notification last-seen state (V11b, Revision 2026-08-21): topics
-   * already reported as closed. Diffed against every board/pending
-   * `closedTopics` list so the wake fires only on the last-seen diff.
+   * Close-notification last-seen state (V11b, Revision 2026-08-21;
+   * board-payload-v2-fork-compat.md): topics already reported as closed,
+   * identity is (board, topic) — topic names are unique per board only.
+   * Diffed against every board/pending `closedTopics` list so the wake
+   * fires only on the last-seen diff.
    */
-  closedTopicsSeen?: string[];
+  closedTopicsSeen?: BoardTopicRef[];
 }
 
 // Envelope-delimiter hygiene mirrors the MsgBoard handle validation
@@ -75,10 +79,20 @@ export async function loadBoardState(
       }
       const state: BoardState = { handle: parsed.handle };
       // Last-seen state is best-effort metadata (V11b close notification):
-      // tolerate hand-edited files and keep only non-empty strings.
+      // tolerate hand-edited files. Format is `{board, topic}[]`
+      // (board-payload-v2-fork-compat.md) — plain-string entries are the
+      // pre-v2 topic-only shape and are dropped (lossless: a re-close wakes
+      // once on the next peek; the next save rewrites the file in the new
+      // format).
       if (Array.isArray(parsed.closedTopicsSeen)) {
         const seen = parsed.closedTopicsSeen.filter(
-          (t: unknown) => typeof t === "string" && t.trim().length > 0,
+          (ref: unknown): ref is BoardTopicRef =>
+            typeof ref === "object" &&
+            ref !== null &&
+            typeof (ref as BoardTopicRef).board === "string" &&
+            (ref as BoardTopicRef).board.trim().length > 0 &&
+            typeof (ref as BoardTopicRef).topic === "string" &&
+            (ref as BoardTopicRef).topic.trim().length > 0,
         );
         if (seen.length > 0) {
           state.closedTopicsSeen = seen;

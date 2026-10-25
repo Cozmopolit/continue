@@ -57,6 +57,7 @@ function userHistoryItem(): History[number] {
 }
 
 const BOARD_MESSAGE: BoardMessage = {
+  board: "github",
   topic: "board-wake-mode",
   id: 5305000042,
   from: "home-citt",
@@ -65,10 +66,12 @@ const BOARD_MESSAGE: BoardMessage = {
   body: "Ping fuer den idle Agenten.",
 };
 
-const EMPTY_RESULT: BoardPendingResult = { messages: [], latestByTopic: {} };
+const EMPTY_RESULT: BoardPendingResult = { messages: [], latestByTopic: [] };
 const PENDING_RESULT: BoardPendingResult = {
   messages: [BOARD_MESSAGE],
-  latestByTopic: { "board-wake-mode": 5305000042 },
+  latestByTopic: [
+    { board: "github", topic: "board-wake-mode", latestId: 5305000042 },
+  ],
 };
 
 const EMPTY_EDITOR_JSON = { type: "doc", content: [{ type: "paragraph" }] };
@@ -486,7 +489,7 @@ describe("useBoardWatch — close notification (V11b)", () => {
     const { messenger, store } = setup();
     messenger.responses["board/consumePending"] = {
       ...PENDING_RESULT,
-      newClosedTopics: ["some-topic"],
+      newClosedTopics: [{ board: "github", topic: "some-topic" }],
     };
     await renderProbe(store, messenger);
 
@@ -496,6 +499,6 @@ describe("useBoardWatch — close notification (V11b)", () => {
     const text = (wakeCalls()[0][0] as any).editorState.content[0].content[0]
       .text;
     expect(text).toContain("Neue Nachrichten");
-    expect(text).toContain("'some-topic' geschlossen");
+    expect(text).toContain("'github:some-topic' geschlossen");
   });
 });

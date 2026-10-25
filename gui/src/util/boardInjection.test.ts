@@ -6,6 +6,7 @@ import {
   BOARD_WINDOW_MAX_CHARS,
   BOARD_WINDOW_MAX_MESSAGES,
   boardInjectionRule,
+  boardMessageKey,
   BoardSessionState,
   EMPTY_BOARD_SESSION_STATE,
   renderBoardInjectionBlock,
@@ -15,12 +16,15 @@ import {
 // pure unit tests for the bounded accumulation and the block rendering.
 // (The TTL gate of the disabled run path is untested by design —
 // BOARD_RUN_PATH_FETCH_ENABLED, board-wake-mode.md amendment 2026-08-21
-// "Run-Pfad-Abschaltung".)
+// "Run-Pfad-Abschaltung".) Multi-board identity per
+// board-payload-v2-fork-compat.md: messages key by `${board}:${id}`,
+// topics by `${board}:${topic}`.
 
 function makeMessage(
   overrides: Partial<BoardMessage> & Pick<BoardMessage, "id" | "topic">,
 ): BoardMessage {
   return {
+    board: "github",
     from: "delta",
     to: "*",
     createdAt: "2026-08-14T09:30:00Z",
@@ -34,7 +38,7 @@ const result = (
     messages: BoardMessage[];
   },
 ): BoardConsumeResult => ({
-  latestByTopic: {},
+  latestByTopic: [],
   ...overrides,
 });
 
@@ -139,7 +143,7 @@ describe("accumulateBoardFetch", () => {
     );
     expect(next.messages).toHaveLength(0);
     expect(next.droppedCount).toBe(0);
-    expect(next.tooLargeIds).toEqual([1]);
+    expect(next.tooLargeIds).toEqual([boardMessageKey("github", 1)]);
   });
 
   it("drops an oversized message even when smaller ones preceded it", () => {
@@ -154,20 +158,37 @@ describe("accumulateBoardFetch", () => {
     // "small" fell to the char-cap window drop, the oversized one to tooLarge
     expect(next.messages).toHaveLength(0);
     expect(next.droppedCount).toBe(1);
-    expect(next.tooLargeIds).toEqual([2]);
+    expect(next.tooLargeIds).toEqual([boardMessageKey("github", 2)]);
   });
 
   it("accumulates server-side omitted counts and keeps the oldest omitted id", () => {
     const first = accumulateBoardFetch(
       EMPTY_BOARD_SESSION_STATE,
-      result({ messages: [], omitted: { count: 3, oldestOmittedId: 10 } }),
+      result({
+        messages: [],
+        omitted: {
+          count: 3,
+          oldestOmittedId: 10,
+          board: "github",
+          topic: "t",
+        },
+      }),
     );
     const second = accumulateBoardFetch(
       first,
-      result({ messages: [], omitted: { count: 2, oldestOmittedId: 4 } }),
+      result({
+        messages: [],
+        omitted: {
+          count: 2,
+          oldestOmittedId: 4,
+          board: "github",
+          topic: "t",
+        },
+      }),
     );
     expect(second.omittedTotal).toBe(5);
     expect(second.omittedOldestId).toBe(4);
+    expect(second.omittedRef).toEqual({ board: "github", topic: "t" });
   });
 
   it("leaves omission info untouched when the result has none", () => {
@@ -200,11 +221,11 @@ describe("renderBoardInjectionBlock", () => {
       "# MsgBoard — neue Nachrichten (Stand: 2026-08-14T11:45:00Z)",
     );
     expect(block).toContain(
-      "_[cittmsg] id 1 · from: delta → to: * · 2026-08-14T09:30:00Z_",
+      "_[cittmsg] board github · topic t · id 1 · from: delta → to: * · 2026-08-14T09:30:00Z_",
     );
   });
 
-  it("groups messages by topic in first-appearance order, preserving message order", () => {
+  it("groups messages by (board, topic) in first-appearance order, preserving message order", () => {
     const block = renderDefined(
       stateWith({
         messages: [
@@ -215,14 +236,30 @@ describe("renderBoardInjectionBlock", () => {
       }),
     );
 
-    const alphaIdx = block.indexOf("## Topic: alpha");
-    const betaIdx = block.indexOf("## Topic: beta");
+    const alphaIdx = block.indexOf("## Topic: alpha [github]");
+    const betaIdx = block.indexOf("## Topic: beta [github]");
     expect(alphaIdx).toBeGreaterThan(-1);
     expect(betaIdx).toBeGreaterThan(alphaIdx);
     // one section per topic, messages in original order within their section
     expect(block.match(/## Topic: alpha/g)).toHaveLength(1);
     expect(block.indexOf("a1")).toBeLessThan(block.indexOf("a2"));
     expect(block.indexOf("a2")).toBeLessThan(betaIdx);
+  });
+
+  it("splits the same topic name on two boards into distinct sections", () => {
+    // Multi-board identity (board-payload-v2-fork-compat.md): github:t and
+    // memory:t are two different topics and must not merge.
+    const block = renderDefined(
+      stateWith({
+        messages: [
+          makeMessage({ id: 1, topic: "t", body: "gh" }),
+          makeMessage({ id: 1, topic: "t", board: "memory", body: "mem" }),
+        ],
+      }),
+    );
+    expect(block).toContain("## Topic: t [github]");
+    expect(block).toContain("## Topic: t [memory]");
+    expect(block.match(/## Topic: t/g)).toHaveLength(2);
   });
 
   it("renders the envelope line with a re reference", () => {
@@ -241,7 +278,7 @@ describe("renderBoardInjectionBlock", () => {
       }),
     );
     expect(block).toContain(
-      "_[cittmsg] id 5 · from: home-citt → to: delta · re: #3 · 2026-08-14T09:30:00Z_",
+      "_[cittmsg] board github · topic t · id 5 · from: home-citt → to: delta · re: #3 · 2026-08-14T09:30:00Z_",
     );
     expect(block).toContain("hello");
   });
@@ -251,12 +288,12 @@ describe("renderBoardInjectionBlock", () => {
       stateWith({ messages: [makeMessage({ id: 6, topic: "t" })] }),
     );
     expect(block).toContain(
-      "_[cittmsg] id 6 · from: delta → to: * · 2026-08-14T09:30:00Z_",
+      "_[cittmsg] board github · topic t · id 6 · from: delta → to: * · 2026-08-14T09:30:00Z_",
     );
     expect(block).not.toContain("re: #");
   });
 
-  it("notes window-dropped older messages with the oldest kept id", () => {
+  it("notes window-dropped older messages with board/topic/id of the oldest kept message", () => {
     const block = renderDefined(
       stateWith({
         messages: [makeMessage({ id: 21, topic: "t" })],
@@ -264,23 +301,31 @@ describe("renderBoardInjectionBlock", () => {
       }),
     );
     expect(block).toContain(
-      "5 ältere Nachrichten dieser Session sind nicht mehr im Block (älter als #21)",
+      "5 ältere Nachrichten dieser Session sind nicht mehr im Block (älteste verbliebene: board github topic t id 21)",
     );
     expect(block).toContain("msg_list/msg_read");
   });
 
-  it("notes accumulated server omissions with a backlog hint", () => {
+  it("notes accumulated server omissions with board/topic context of the backlog", () => {
     const block = renderDefined(
-      stateWith({ omittedTotal: 3, omittedOldestId: 10 }),
+      stateWith({
+        omittedTotal: 3,
+        omittedOldestId: 10,
+        omittedRef: { board: "memory", topic: "t" },
+      }),
     );
-    expect(block).toContain("3 weitere Nachrichten (älter als #10)");
+    expect(block).toContain(
+      "3 weitere Nachrichten (zuletzt: board memory topic t, älter als #10)",
+    );
     expect(block).toContain("msg_list/msg_read");
   });
 
-  it("notes oversized dropped messages with msg_read retrieval pointers", () => {
-    const block = renderDefined(stateWith({ tooLargeIds: [7, 9] }));
+  it("notes oversized dropped messages with board-qualified msg_read retrieval pointers", () => {
+    const block = renderDefined(
+      stateWith({ tooLargeIds: ["github:7", "memory:9"] }),
+    );
     expect(block).toContain("2 Nachricht(en) übersteigen das Session-Fenster");
-    expect(block).toContain("#7, #9");
+    expect(block).toContain("board github id 7; board memory id 9");
     expect(block).toContain("msg_read");
   });
 
@@ -330,69 +375,86 @@ describe("boardInjectionRule", () => {
 });
 
 describe("accumulateBoardFetch — close notification", () => {
-  // V11b fork side (msgboard-v2-fork-packages.md, Revision 2026-08-21):
-  // `newClosedTopics` is already the core-side last-seen diff — the session
-  // only accumulates it deduped against re-delivered fetches.
-  it("appends fresh closed topics to closedTopicsNotified", () => {
+  // V11b fork side (msgboard-v2-fork-packages.md, Revision 2026-08-21;
+  // board-payload-v2-fork-compat.md): `newClosedTopics` is already the
+  // core-side last-seen diff carrying {board, topic} refs — the session
+  // accumulates them deduped by `${board}:${topic}` key against re-delivered
+  // fetches.
+  it("appends fresh closed topics to closedTopicsNotified keyed by board", () => {
     const next = accumulateBoardFetch(EMPTY_BOARD_SESSION_STATE, {
       messages: [],
-      latestByTopic: {},
-      newClosedTopics: ["x", "y"],
+      latestByTopic: [],
+      newClosedTopics: [
+        { board: "github", topic: "x" },
+        { board: "github", topic: "y" },
+      ],
     });
-    expect(next.closedTopicsNotified).toEqual(["x", "y"]);
+    expect(next.closedTopicsNotified).toEqual(["github:x", "github:y"]);
   });
 
   it("dedupes re-delivered close notifications", () => {
     const once = accumulateBoardFetch(EMPTY_BOARD_SESSION_STATE, {
       messages: [],
-      latestByTopic: {},
-      newClosedTopics: ["x"],
+      latestByTopic: [],
+      newClosedTopics: [{ board: "github", topic: "x" }],
     });
     const twice = accumulateBoardFetch(once, {
       messages: [],
-      latestByTopic: {},
-      newClosedTopics: ["x"],
+      latestByTopic: [],
+      newClosedTopics: [{ board: "github", topic: "x" }],
     });
-    expect(twice.closedTopicsNotified).toEqual(["x"]);
+    expect(twice.closedTopicsNotified).toEqual(["github:x"]);
+  });
+
+  it("keeps the same topic name on two boards as separate close lines", () => {
+    const next = accumulateBoardFetch(EMPTY_BOARD_SESSION_STATE, {
+      messages: [],
+      latestByTopic: [],
+      newClosedTopics: [
+        { board: "github", topic: "x" },
+        { board: "memory", topic: "x" },
+      ],
+    });
+    expect(next.closedTopicsNotified).toEqual(["github:x", "memory:x"]);
   });
 
   it("keeps notified closes across fetches and appends new ones", () => {
     const first = accumulateBoardFetch(EMPTY_BOARD_SESSION_STATE, {
       messages: [],
-      latestByTopic: {},
-      newClosedTopics: ["x"],
+      latestByTopic: [],
+      newClosedTopics: [{ board: "github", topic: "x" }],
     });
     const second = accumulateBoardFetch(first, {
       messages: [],
-      latestByTopic: {},
-      newClosedTopics: ["y"],
+      latestByTopic: [],
+      newClosedTopics: [{ board: "github", topic: "y" }],
     });
-    expect(second.closedTopicsNotified).toEqual(["x", "y"]);
+    expect(second.closedTopicsNotified).toEqual(["github:x", "github:y"]);
   });
 
   it("leaves closedTopicsNotified untouched when the result carries no diff", () => {
     const next = accumulateBoardFetch(
-      stateWith({ closedTopicsNotified: ["x"] }),
+      stateWith({ closedTopicsNotified: ["github:x"] }),
       result({ messages: [] }),
     );
-    expect(next.closedTopicsNotified).toEqual(["x"]);
+    expect(next.closedTopicsNotified).toEqual(["github:x"]);
   });
 });
 
 describe("renderBoardInjectionBlock — close notification", () => {
-  it("renders close lines as a clearly marked non-message section", () => {
+  it("renders close lines as a clearly marked non-message section with board prefix", () => {
     const block = renderDefined(
-      stateWith({ closedTopicsNotified: ["x", "y"] }),
+      stateWith({ closedTopicsNotified: ["github:x", "memory:x"] }),
     );
     expect(block).toContain("## Geschlossene Topics (keine Nachrichten)");
-    expect(block).toContain("- Topic 'x' wurde geschlossen");
-    expect(block).toContain("- Topic 'y' wurde geschlossen");
+    expect(block).toContain("- Topic 'x' [github] wurde geschlossen");
+    expect(block).toContain("- Topic 'x' [memory] wurde geschlossen");
     expect(block).not.toContain("[cittmsg]");
   });
 
   it("renders a block for close lines alone (no messages, no timestamp)", () => {
     const block = renderBoardInjectionBlock(
-      stateWith({ closedTopicsNotified: ["x"] }),
+      stateWith({ closedTopicsNotified: ["github:x"] }),
     );
     expect(block).toBeDefined();
     expect(block).not.toContain("Stand:");
@@ -402,10 +464,10 @@ describe("renderBoardInjectionBlock — close notification", () => {
     const block = renderDefined(
       stateWith({
         messages: [makeMessage({ id: 1, topic: "t" })],
-        closedTopicsNotified: ["x"],
+        closedTopicsNotified: ["github:x"],
       }),
     );
-    expect(block).toContain("## Topic: t");
+    expect(block).toContain("## Topic: t [github]");
     expect(block).toContain("## Geschlossene Topics (keine Nachrichten)");
   });
 });

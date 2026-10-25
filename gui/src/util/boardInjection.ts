@@ -5,6 +5,12 @@
 // rendered into an always-apply system-message block, exactly like AGENTS.md.
 // The revision-2 run-path consumption (TTL-gated fetch on every LLM call) is
 // disabled — the board-wake watcher is the only fetcher. See the flag below.
+//
+// Multi-board identity (board-payload-v2-fork-compat.md): a message is keyed
+// by `${board}:${id}`, a topic by `${board}:${topic}` — ids and topic names
+// are unique per board only. Board ids are server-registered names without
+// `:`, so splitting such a key at the FIRST `:` is unambiguous (topic titles
+// may carry `:` themselves).
 
 /**
  * Kill switch for the revision-2 run-path fetch: TTL-gated board consumption
@@ -24,6 +30,30 @@ export const BOARD_FETCH_TTL_MS = 15_000;
 export const BOARD_WINDOW_MAX_MESSAGES = 20;
 export const BOARD_WINDOW_MAX_CHARS = 40_000;
 
+/** Message identity `${board}:${id}` (ids are monotonic per board only). */
+export function boardMessageKey(board: string, id: number): string {
+  return `${board}:${id}`;
+}
+
+/** Topic identity `${board}:${topic}` (topic names unique per board only). */
+export function boardTopicKey(board: string, topic: string): string {
+  return `${board}:${topic}`;
+}
+
+/**
+ * Splits a `${board}:${topic}` key at the LAST `:` — board ids may contain
+ * `:` themselves (e.g. `board:home` memory substrate), while topic titles
+ * in practice do not end with one. `github:allgemein` and
+ * `board:home:allgemein` both resolve correctly.
+ */
+export function splitBoardTopicKey(key: string): {
+  board: string;
+  topic: string;
+} {
+  const sep = key.lastIndexOf(":");
+  return { board: key.slice(0, sep), topic: key.slice(sep + 1) };
+}
+
 /** Accumulated board state held in the redux session slice. */
 export interface BoardSessionState {
   /** Consumed messages of this session, oldest first, bounded window. */
@@ -32,34 +62,42 @@ export interface BoardSessionState {
   droppedCount: number;
   /** Accumulated server-side omitted counts (cap-truncated at fetch time). */
   omittedTotal: number;
-  /** Oldest id ever reported as omitted (for the backlog hint). */
-  omittedOldestId?: number;
-  /** Ids of messages that alone exceed the char cap (msg_read retrieval pointers). */
-  tooLargeIds: number[];
   /**
-   * Per-topic high-water marks of message ids this session has seen
+   * Oldest id ever reported as omitted (for the backlog hint), plus the
+   * board/topic context of the latest server-side omission (the server cap
+   * reports per (board, topic); the hint points there for msg_list/msg_read).
+   */
+  omittedOldestId?: number;
+  omittedRef?: { board: string; topic: string };
+  /**
+   * Board-qualified message ids (`${board}:${id}`) of messages that alone
+   * exceed the char cap (msg_read retrieval pointers).
+   */
+  tooLargeIds: string[];
+  /**
+   * Per-(board, topic) high-water marks of message ids this session has seen
    * (injected messages + oversized pointers) — the `board/ack` payload
-   * source (board-wake-fetch-ack-entkopplung). Never cleared; the
-   * server-side max-merge makes re-acking idempotent.
+   * source (board-wake-fetch-ack-entkopplung), keyed `${board}:${topic}`.
+   * Never cleared; the server-side max-merge makes re-acking idempotent.
    */
   ackByTopic: Record<string, number>;
   /** Epoch ms of the last board/consumePending attempt; undefined = never. */
   lastFetchAt?: number;
   /**
    * Topics whose "closed" line is shown in this session — close-notification
-   * dedupe (msgboard-v2-fork-packages.md, Revision 2026-08-21). Core already
-   * diffs against board-state.json; this list guards re-delivered fetches
-   * within the session.
+   * dedupe (msgboard-v2-fork-packages.md, Revision 2026-08-21), keyed
+   * `${board}:${topic}`. Core already diffs against board-state.json; this
+   * list guards re-delivered fetches within the session.
    */
   closedTopicsNotified: string[];
   /**
-   * Window ids (message ids + oversized pointers) already delivered to the
-   * model by a completed turn (board-injection-delivered-marking.md).
-   * Render filter only — the window keeps the delivered content as the
-   * dedupe basis of accumulateBoardFetch. Pruned to the surviving window on
-   * each accumulation.
+   * Window ids (`${board}:${id}`) already delivered to the model by a
+   * completed turn (board-injection-delivered-marking.md). Render filter
+   * only — the window keeps the delivered content as the dedupe basis of
+   * accumulateBoardFetch. Pruned to the surviving window on each
+   * accumulation.
    */
-  deliveredIds: number[];
+  deliveredIds: string[];
   /**
    * Subset of closedTopicsNotified already delivered by a completed turn;
    * render filter for the close lines. closedTopicsNotified itself stays
@@ -73,6 +111,7 @@ export const EMPTY_BOARD_SESSION_STATE: BoardSessionState = {
   droppedCount: 0,
   omittedTotal: 0,
   omittedOldestId: undefined,
+  omittedRef: undefined,
   tooLargeIds: [],
   ackByTopic: {},
   lastFetchAt: undefined,
@@ -106,19 +145,22 @@ export function accumulateBoardFetch(
 ): BoardSessionState {
   // Fetch/ack decoupling (board-wake-fetch-ack-entkopplung): the pending
   // fetch is a non-consuming peek, so an unacked (or lost-ack) message is
-  // re-delivered on the next fetch — dedupe by id against everything the
-  // session has already seen and track the per-topic high-water marks.
-  const knownIds = new Set<number>([
-    ...current.messages.map((m) => m.id),
+  // re-delivered on the next fetch — dedupe by (board, id) against
+  // everything the session has already seen and track the per-(board,
+  // topic) high-water marks.
+  const knownIds = new Set<string>([
+    ...current.messages.map((m) => boardMessageKey(m.board, m.id)),
     ...current.tooLargeIds,
   ]);
   const ackByTopic = { ...current.ackByTopic };
   const incoming = result.messages.filter((m) => {
-    if (knownIds.has(m.id)) {
+    const key = boardMessageKey(m.board, m.id);
+    if (knownIds.has(key)) {
       return false;
     }
-    knownIds.add(m.id);
-    ackByTopic[m.topic] = Math.max(ackByTopic[m.topic] ?? 0, m.id);
+    knownIds.add(key);
+    const topicKey = boardTopicKey(m.board, m.topic);
+    ackByTopic[topicKey] = Math.max(ackByTopic[topicKey] ?? 0, m.id);
     return true;
   });
 
@@ -149,11 +191,9 @@ export function accumulateBoardFetch(
     messages.length === 1 &&
     messages[0].body.length > BOARD_WINDOW_MAX_CHARS
   ) {
-    tooLargeIds.push(messages[0].id);
-    ackByTopic[messages[0].topic] = Math.max(
-      ackByTopic[messages[0].topic] ?? 0,
-      messages[0].id,
-    );
+    tooLargeIds.push(boardMessageKey(messages[0].board, messages[0].id));
+    const topicKey = boardTopicKey(messages[0].board, messages[0].topic);
+    ackByTopic[topicKey] = Math.max(ackByTopic[topicKey] ?? 0, messages[0].id);
     messages.length = 0;
   }
 
@@ -161,9 +201,10 @@ export function accumulateBoardFetch(
   // core-side last-seen diff — accumulate deduped so a re-delivered fetch
   // never repeats a close line within the session.
   const closedTopicsNotified = [...current.closedTopicsNotified];
-  for (const topic of result.newClosedTopics ?? []) {
-    if (!closedTopicsNotified.includes(topic)) {
-      closedTopicsNotified.push(topic);
+  for (const ref of result.newClosedTopics ?? []) {
+    const key = boardTopicKey(ref.board, ref.topic);
+    if (!closedTopicsNotified.includes(key)) {
+      closedTopicsNotified.push(key);
     }
   }
 
@@ -172,8 +213,8 @@ export function accumulateBoardFetch(
   // delivered render filter to the ids still present in messages ∪
   // tooLargeIds after the eviction paths — ids evicted from the window need
   // no filter entry.
-  const survivingIds = new Set<number>([
-    ...messages.map((m) => m.id),
+  const survivingIds = new Set<string>([
+    ...messages.map((m) => boardMessageKey(m.board, m.id)),
     ...tooLargeIds,
   ]);
   const deliveredIds = current.deliveredIds.filter((id) =>
@@ -192,6 +233,10 @@ export function accumulateBoardFetch(
             omitted.oldestOmittedId,
           )
         : current.omittedOldestId,
+    omittedRef:
+      omitted && omitted.count > 0
+        ? { board: omitted.board, topic: omitted.topic }
+        : current.omittedRef,
     lastFetchAt: current.lastFetchAt,
     closedTopicsNotified,
     deliveredIds,
@@ -211,10 +256,10 @@ export function accumulateBoardFetch(
 export function markDelivered(board: BoardSessionState): BoardSessionState {
   const deliveredIds = new Set(board.deliveredIds);
   for (const message of board.messages) {
-    deliveredIds.add(message.id);
+    deliveredIds.add(boardMessageKey(message.board, message.id));
   }
-  for (const id of board.tooLargeIds) {
-    deliveredIds.add(id);
+  for (const key of board.tooLargeIds) {
+    deliveredIds.add(key);
   }
   return {
     ...board,
@@ -225,6 +270,7 @@ export function markDelivered(board: BoardSessionState): BoardSessionState {
     droppedCount: 0,
     omittedTotal: 0,
     omittedOldestId: undefined,
+    omittedRef: undefined,
   };
 }
 
@@ -240,10 +286,12 @@ export function renderBoardInjectionBlock(
   board: BoardSessionState,
 ): string | undefined {
   const delivered = new Set(board.deliveredIds);
-  const messages = board.messages.filter((m) => !delivered.has(m.id));
+  const messages = board.messages.filter(
+    (m) => !delivered.has(boardMessageKey(m.board, m.id)),
+  );
   const tooLargeIds = board.tooLargeIds.filter((id) => !delivered.has(id));
   const closedTopics = board.closedTopicsNotified.filter(
-    (topic) => !board.closedTopicsDelivered.includes(topic),
+    (key) => !board.closedTopicsDelivered.includes(key),
   );
 
   if (
@@ -256,11 +304,14 @@ export function renderBoardInjectionBlock(
     return undefined;
   }
 
+  // Group by (board, topic) — the same topic name on two boards renders as
+  // two distinct sections, board prefix included in the heading.
   const byTopic = new Map<string, BoardMessage[]>();
   for (const message of messages) {
-    const list = byTopic.get(message.topic) ?? [];
+    const key = boardTopicKey(message.board, message.topic);
+    const list = byTopic.get(key) ?? [];
     list.push(message);
-    byTopic.set(message.topic, list);
+    byTopic.set(key, list);
   }
 
   // Honest freshness (board-injection-delivered-marking.md): the newest
@@ -278,12 +329,13 @@ export function renderBoardInjectionBlock(
       ? `# MsgBoard — neue Nachrichten (Stand: ${newestCreatedAt})`
       : `# MsgBoard — neue Nachrichten`,
   ];
-  for (const [topic, topicMessages] of byTopic) {
-    sections.push(`\n## Topic: ${topic}`);
+  for (const [topicKey, topicMessages] of byTopic) {
+    const { board: topicBoard, topic } = splitBoardTopicKey(topicKey);
+    sections.push(`\n## Topic: ${topic} [${topicBoard}]`);
     for (const message of topicMessages) {
       const re = message.re != null ? ` · re: #${message.re}` : "";
       sections.push(
-        `\n_[cittmsg] id ${message.id} · from: ${message.from} → to: ${message.to}${re} · ${message.createdAt}_\n\n${message.body}`,
+        `\n_[cittmsg] board ${message.board} · topic ${message.topic} · id ${message.id} · from: ${message.from} → to: ${message.to}${re} · ${message.createdAt}_\n\n${message.body}`,
       );
     }
   }
@@ -292,25 +344,35 @@ export function renderBoardInjectionBlock(
   // delivered (board-injection-delivered-marking.md).
   if (closedTopics.length > 0) {
     sections.push(`\n## Geschlossene Topics (keine Nachrichten)`);
-    for (const topic of closedTopics) {
-      sections.push(`- Topic '${topic}' wurde geschlossen`);
+    for (const key of closedTopics) {
+      const { board: closedBoard, topic } = splitBoardTopicKey(key);
+      sections.push(`- Topic '${topic}' [${closedBoard}] wurde geschlossen`);
     }
   }
   if (board.droppedCount > 0 && messages.length > 0) {
     sections.push(
-      `\n_${board.droppedCount} ältere Nachrichten dieser Session sind nicht mehr im Block (älter als #${messages[0].id}) — bei Bedarf per msg_list/msg_read nachladen._`,
+      `\n_${board.droppedCount} ältere Nachrichten dieser Session sind nicht mehr im Block (älteste verbliebene: board ${messages[0].board} topic ${messages[0].topic} id ${messages[0].id}) — bei Bedarf per msg_list/msg_read nachladen._`,
     );
   }
   if (board.omittedTotal > 0) {
+    const refHint = board.omittedRef
+      ? ` (zuletzt: board ${board.omittedRef.board} topic ${board.omittedRef.topic}, älter als #${board.omittedOldestId})`
+      : ` (älter als #${board.omittedOldestId})`;
     sections.push(
-      `\n_${board.omittedTotal} weitere Nachrichten (älter als #${board.omittedOldestId}) wurden nicht injiziert — bei Bedarf per msg_list/msg_read nachladen._`,
+      `\n_${board.omittedTotal} weitere Nachrichten${refHint} wurden nicht injiziert — bei Bedarf per msg_list/msg_read nachladen._`,
     );
   }
   if (tooLargeIds.length > 0) {
+    const pointer = (key: string) => {
+      const sep = key.indexOf(":");
+      return `board ${key.slice(0, sep)} id ${key.slice(sep + 1)}`;
+    };
     sections.push(
       `\n_${tooLargeIds.length} Nachricht(en) übersteigen das Session-Fenster (~${BOARD_WINDOW_MAX_CHARS} Chars) und wurden nicht injiziert: ${tooLargeIds
-        .map((id) => `#${id}`)
-        .join(", ")} — vollständig per msg_read nachladen._`,
+        .map(pointer)
+        .join(
+          "; ",
+        )} — vollständig per msg_read nachladen (Topic über msg_list auflösen)._`,
     );
   }
   return sections.join("\n");

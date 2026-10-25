@@ -1,5 +1,6 @@
 ﻿import { BoardAck, BoardConsumeResult } from "core";
 import { IIdeMessenger } from "../../context/IdeMessenger";
+import { splitBoardTopicKey } from "../../util/boardInjection";
 import { appendBoardMessages } from "../slices/sessionSlice";
 import { AppDispatch } from "../store";
 
@@ -21,6 +22,9 @@ import { AppDispatch } from "../store";
 export async function fetchBoardPending(
   dispatch: AppDispatch,
   ideMessenger: IIdeMessenger,
+  getState?: () => {
+    session: { board: { ackByTopic: Record<string, number> } };
+  },
 ): Promise<BoardConsumeResult | undefined> {
   try {
     const boardRes = await ideMessenger.request(
@@ -35,6 +39,24 @@ export async function fetchBoardPending(
       console.warn(`MsgBoard: ${boardRes.content.warning}`);
     }
     dispatch(appendBoardMessages(boardRes.content));
+
+    // board-payload-v2-fork-compat.md: ack IMMEDIATELY after accumulation
+    // (not stream-end). Wake runs that finish via "bei Nichtbedarf sofort
+    // beenden" never reach the post-stream ack path — the message would
+    // stay pending forever. At-most-once semantics tolerate this: the
+    // server max-merges high-water marks; re-acking is idempotent. The
+    // window keeps dedupe state (deliveredIds) — no double render.
+    if (getState) {
+      const ackByTopic = getState().session.board.ackByTopic;
+      const acks = Object.entries(ackByTopic).map(([key, upToCommentId]) => {
+        const { board, topic } = splitBoardTopicKey(key);
+        return { board, topic, upToCommentId };
+      });
+      if (acks.length > 0) {
+        void ackBoardMessages(ideMessenger, acks);
+      }
+    }
+
     return boardRes.content;
   } catch (e) {
     console.warn(
