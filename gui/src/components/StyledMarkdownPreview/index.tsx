@@ -185,6 +185,11 @@ function getCodeChildrenContent(children: any) {
   return undefined;
 }
 
+// Adaptive render-throttle bounds — long-chat-window-freeze.md
+const STREAM_MARKDOWN_MIN_INTERVAL_MS = 100;
+const STREAM_MARKDOWN_MAX_INTERVAL_MS = 1000;
+const STREAM_MARKDOWN_INITIAL_INTERVAL_MS = 200;
+
 const StyledMarkdownPreview = memo(function StyledMarkdownPreview(
   props: StyledMarkdownPreviewProps,
 ) {
@@ -197,14 +202,15 @@ const StyledMarkdownPreview = memo(function StyledMarkdownPreview(
   // 2. Toolbar Codeblocks found in past messages
   const history = useAppSelector((state) => state.session.history);
   const allSymbols = useAppSelector((state) => state.session.symbols);
-  const pastFileInfo = useMemo(() => {
-    const index = props.itemIndex;
-    if (index === undefined) {
-      return {
-        symbols: [],
-        rifs: [],
-      };
-    }
+  const isStreaming = useAppSelector((state) => state.session.isStreaming);
+
+  // pastFileInfo is cached against the reference identities of the consumed
+  // inputs (contextItems/editorState of history items 0..itemIndex, symbols):
+  // the history array gets a new identity per streamUpdate, but the consumed
+  // inputs stay stable (immer structural sharing) — so a streaming delta
+  // costs O(index) reference comparisons per mounted preview instead of a
+  // full recompute per dispatch. See long-chat-window-freeze.md.
+  const computePastFileInfo = (index: number) => {
     const pastContextItems = getContextItemsFromHistory(history, index);
     const rifs = pastContextItems.map((item) =>
       ctxItemToRifWithContents(item, true),
@@ -218,6 +224,35 @@ const StyledMarkdownPreview = memo(function StyledMarkdownPreview(
       symbols,
       rifs,
     };
+  };
+  const pastFileInfoCacheRef = useRef<{
+    deps: unknown[];
+    value: ReturnType<typeof computePastFileInfo>;
+  } | null>(null);
+  const pastFileInfo = useMemo(() => {
+    const index = props.itemIndex;
+    if (index === undefined) {
+      return {
+        symbols: [],
+        rifs: [],
+      } as ReturnType<typeof computePastFileInfo>;
+    }
+    const upto = Math.min(index, history.length - 1);
+    const deps: unknown[] = [index, allSymbols, upto];
+    for (let i = 0; i <= upto; i++) {
+      deps.push(history[i]?.contextItems, history[i]?.editorState);
+    }
+    const cached = pastFileInfoCacheRef.current;
+    if (
+      cached &&
+      cached.deps.length === deps.length &&
+      cached.deps.every((d, i) => Object.is(d, deps[i]))
+    ) {
+      return cached.value;
+    }
+    const value = computePastFileInfo(index);
+    pastFileInfoCacheRef.current = { deps, value };
+    return value;
   }, [props.itemIndex, history, allSymbols]);
   const pastFileInfoRef = useUpdatingRef(pastFileInfo);
   const itemIndexRef = useUpdatingRef(props.itemIndex);
@@ -371,12 +406,95 @@ const StyledMarkdownPreview = memo(function StyledMarkdownPreview(
     },
   });
 
-  useEffect(() => {
+  // Adaptive render throttle for streaming markdown — long-chat-window-freeze.md:
+  // previously every source delta ran the full remark/rehype pipeline
+  // (parse + KaTeX + highlight) over the whole accumulated source, so the
+  // per-dispatch cost grew with message size and saturated the renderer in
+  // long sessions. While streaming, deltas now only update latestSourceRef;
+  // the pipeline runs at an adaptive cadence (2x the last measured pipeline
+  // duration, clamped) with a guaranteed final flush when streaming ends.
+  // Off-stream behavior is unchanged (immediate update).
+  const latestSourceRef = useRef(props.source ?? "");
+  const pendingFlushRef = useRef(false);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastFlushAtRef = useRef(0);
+  const pipelineStartRef = useRef(0);
+  const intervalRef = useRef(STREAM_MARKDOWN_INITIAL_INTERVAL_MS);
+  const isStreamingRef = useUpdatingRef(isStreaming);
+
+  const flushMarkdown = () => {
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    if (!pendingFlushRef.current) {
+      return;
+    }
+    pendingFlushRef.current = false;
+    const now = performance.now();
+    lastFlushAtRef.current = now;
+    pipelineStartRef.current = now;
     setMarkdownSource(
       // some patches to source markdown are applied here:
-      fixDoubleDollarNewLineLatex(patchNestedMarkdown(props.source ?? "")),
+      fixDoubleDollarNewLineLatex(patchNestedMarkdown(latestSourceRef.current)),
     );
+  };
+  const flushMarkdownRef = useUpdatingRef(flushMarkdown);
+
+  const scheduleMarkdownFlush = () => {
+    if (flushTimerRef.current !== null) {
+      return;
+    }
+    const elapsed = performance.now() - lastFlushAtRef.current;
+    const delay = Math.max(0, intervalRef.current - elapsed);
+    flushTimerRef.current = setTimeout(() => {
+      flushTimerRef.current = null;
+      flushMarkdownRef.current();
+    }, delay);
+  };
+  const scheduleMarkdownFlushRef = useUpdatingRef(scheduleMarkdownFlush);
+
+  useEffect(() => {
+    latestSourceRef.current = props.source ?? "";
+    pendingFlushRef.current = true;
+    // Off-stream: keep the previous immediate behavior.
+    if (!isStreamingRef.current) {
+      flushMarkdownRef.current();
+      return;
+    }
+    scheduleMarkdownFlushRef.current();
   }, [props.source, allSymbols]);
+
+  // Guaranteed final flush when streaming ends (covers aborts too) so the
+  // completed message renders in full immediately.
+  useEffect(() => {
+    if (!isStreaming) {
+      flushMarkdownRef.current();
+    }
+  }, [isStreaming]);
+
+  // Adapt the cadence to the measured pipeline duration.
+  useEffect(() => {
+    if (pipelineStartRef.current === 0) {
+      return;
+    }
+    const ms = performance.now() - pipelineStartRef.current;
+    pipelineStartRef.current = 0;
+    intervalRef.current = Math.min(
+      STREAM_MARKDOWN_MAX_INTERVAL_MS,
+      Math.max(STREAM_MARKDOWN_MIN_INTERVAL_MS, ms * 2),
+    );
+  }, [reactContent]);
+
+  // Cancel any pending flush on unmount.
+  useEffect(
+    () => () => {
+      if (flushTimerRef.current !== null) {
+        clearTimeout(flushTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const uiConfig = useAppSelector(selectUIConfig);
   const codeWrapState = uiConfig?.codeWrap ? "pre-wrap" : "pre";
