@@ -115,7 +115,12 @@ async function countTokensAsync(
 // per request" into "count only new content". Stored values are the final
 // adjusted counts. Hash collisions are negligible — the counts are
 // estimates anyway (getAdjustedTokenCountFromModel).
-const COUNT_TOKENS_CACHE_LIMIT = 5000;
+// Limit raised 5k → 50k (exthost-tokenizer-blocking.md): long sessions
+// (messages + tool-call JSONs + tool outputs + tool schemas) must stay
+// fully cached — otherwise eviction forces compaction to re-encode the
+// oldest history synchronously. Memory ~<100 B/entry (short key + number)
+// → <5 MB.
+const COUNT_TOKENS_CACHE_LIMIT = 50000;
 const countTokensCache = new Map<string, number>();
 
 // FNV-1a: cheap, dependency-free string hash (avoids `crypto` costs).
@@ -126,6 +131,55 @@ function fnv1aHash(str: string): number {
     hash = Math.imul(hash, 0x01000193);
   }
   return hash >>> 0;
+}
+
+// Estimation for large strings (exthost-tokenizer-blocking.md): a single
+// synchronous encode of a monster string (MCP tool results of 100 KB+)
+// blocks the extension host for hundreds of ms (js-tiktoken ~0.85–2.5
+// MB/s). Above the threshold we encode 3 slices (start/middle/end),
+// extrapolate the sampled token density to the full length and add a
+// pessimism factor. Token counts are estimates anyway
+// (getAdjustedTokenCountFromModel) and pruning keeps a safety buffer —
+// overestimating is the safe direction.
+const ESTIMATION_THRESHOLD_CHARS = 16_384;
+const ESTIMATION_SAMPLE_CHARS = 4_096;
+const ESTIMATION_PESSIMISM = 1.15;
+// Slice densities of homogeneous text vary ~±10–15 % across 4 KB windows.
+// Beyond this max/mean ratio the content is heterogeneous (e.g. prose with
+// embedded base64/minified blobs) and the mean can undercount the dense
+// regions — fall back to the densest observed window (safe direction). A
+// dense region hidden entirely between windows is irreducible by sampling.
+const ESTIMATION_HETEROGENEITY_FACTOR = 1.25;
+
+function countStringTokens(encoding: Encoding, text: string): number {
+  if (text.length <= ESTIMATION_THRESHOLD_CHARS) {
+    return encoding.encode(text, "all", []).length;
+  }
+  const middleStart = Math.floor((text.length - ESTIMATION_SAMPLE_CHARS) / 2);
+  const slices = [
+    text.slice(0, ESTIMATION_SAMPLE_CHARS),
+    text.slice(middleStart, middleStart + ESTIMATION_SAMPLE_CHARS),
+    text.slice(-ESTIMATION_SAMPLE_CHARS),
+  ];
+  let sampledTokens = 0;
+  let sampledChars = 0;
+  let maxSliceDensity = 0;
+  for (const slice of slices) {
+    if (slice.length === 0) {
+      continue;
+    }
+    const sliceTokens = encoding.encode(slice, "all", []).length;
+    sampledTokens += sliceTokens;
+    sampledChars += slice.length;
+    maxSliceDensity = Math.max(maxSliceDensity, sliceTokens / slice.length);
+  }
+  // sampleChars is never 0 above the threshold; guard anyway.
+  const meanDensity = sampledChars > 0 ? sampledTokens / sampledChars : 0.25;
+  const density =
+    maxSliceDensity > meanDensity * ESTIMATION_HETEROGENEITY_FACTOR
+      ? maxSliceDensity
+      : meanDensity;
+  return Math.ceil(density * text.length * ESTIMATION_PESSIMISM);
 }
 
 function countTokens(
@@ -140,7 +194,7 @@ function countTokens(
       return (
         acc +
         (part.type === "text"
-          ? encoding.encode(part.text ?? "", "all", []).length
+          ? countStringTokens(encoding, part.text ?? "")
           : countImageTokens(part))
       );
     }, 0);
@@ -160,7 +214,7 @@ function countTokens(
     }
 
     const encoding = encodingForModel(modelName);
-    const baseTokens = encoding.encode(content, "all", []).length;
+    const baseTokens = countStringTokens(encoding, content);
     const result = getAdjustedTokenCountFromModel(baseTokens, modelName);
 
     if (countTokensCache.size >= COUNT_TOKENS_CACHE_LIMIT) {
@@ -177,7 +231,7 @@ function countTokens(
   // Defensive: non-array, non-string content (e.g. undefined) counts empty.
   const encoding = encodingForModel(modelName);
   return getAdjustedTokenCountFromModel(
-    encoding.encode(content ?? "", "all", []).length,
+    countStringTokens(encoding, content ?? ""),
     modelName,
   );
 }
@@ -229,9 +283,14 @@ function countToolsTokens(tools: Tool[], modelName: string): number {
   return numTokens + 12;
 }
 
+// countFn is an internal estimation hook (exthost-tokenizer-blocking.md):
+// compileChatMessages swaps in a calibrated chars→tokens estimate for the
+// remainder of a history pass once its exact-counting budget is exhausted.
 function countChatMessageTokens(
   modelName: string,
   chatMessage: ChatMessage,
+  countFn: (content: MessageContent) => number = (content) =>
+    countTokens(content, modelName),
 ): number {
   // Doing simpler, safer version of what is here:
   // https://github.com/openai/openai-cookbook/blob/main/examples/How_to_count_tokens_with_tiktoken.ipynb
@@ -242,29 +301,29 @@ function countChatMessageTokens(
   let tokens = BASE_TOKENS;
 
   if (chatMessage.content) {
-    tokens += countTokens(chatMessage.content, modelName);
+    tokens += countFn(chatMessage.content);
   }
 
   if ("toolCalls" in chatMessage && chatMessage.toolCalls) {
     for (const call of chatMessage.toolCalls) {
       tokens += TOOL_CALL_EXTRA_TOKENS;
-      tokens += countTokens(JSON.stringify(call), modelName); // TODO hone this
+      tokens += countFn(JSON.stringify(call)); // TODO hone this
     }
   }
 
   if (chatMessage.role === "thinking") {
     if (chatMessage.redactedThinking) {
-      tokens += countTokens(chatMessage.redactedThinking, modelName);
+      tokens += countFn(chatMessage.redactedThinking);
     }
     if (chatMessage.signature) {
-      tokens += countTokens(chatMessage.signature, modelName);
+      tokens += countFn(chatMessage.signature);
     }
   }
 
   if (chatMessage.role === "tool") {
     tokens += TOOL_OUTPUT_EXTRA_TOKENS; // safety
     if (chatMessage.toolCallId) {
-      tokens += countTokens(chatMessage.toolCallId, modelName);
+      tokens += countFn(chatMessage.toolCallId);
     }
   }
   return tokens;
@@ -442,6 +501,71 @@ function pruneRawPromptFromTop(
   return pruneStringFromTop(modelName, maxTokens, prompt);
 }
 
+// Budget for exact token counting inside one compileChatMessages history
+// pass (exthost-tokenizer-blocking.md): on a cold or evicted LRU (host
+// restart, very long sessions) exactly re-counting the whole history
+// blocks the extension host for seconds. Beyond the budget, remaining
+// messages are estimated with the calibrated tokens/char ratio of the
+// exactly-counted prefix. Cache hits are ~free, so the budget only trips
+// on real encode work.
+const EXACT_COUNT_BUDGET_MS = 100;
+
+// Character size of the same components countChatMessageTokens walks —
+// used to calibrate the tokens/char ratio for budget-degraded estimation.
+function chatMessageChars(chatMessage: ChatMessage): number {
+  let chars = 0;
+  const { content } = chatMessage;
+  if (typeof content === "string") {
+    chars += content.length;
+  } else if (Array.isArray(content)) {
+    for (const part of content) {
+      if (part.type === "text") {
+        chars += part.text?.length ?? 0;
+      }
+    }
+  }
+  if ("toolCalls" in chatMessage && chatMessage.toolCalls) {
+    for (const call of chatMessage.toolCalls) {
+      chars += JSON.stringify(call).length;
+    }
+  }
+  if (chatMessage.role === "thinking") {
+    chars += chatMessage.redactedThinking?.length ?? 0;
+    chars += chatMessage.signature?.length ?? 0;
+  }
+  if (chatMessage.role === "tool" && chatMessage.toolCallId) {
+    chars += chatMessage.toolCallId.length;
+  }
+  return chars;
+}
+
+// tokensPerChar comes from the exactly-counted prefix (already model-
+// adjusted), so the text estimate needs no further adjustment. Image
+// parts have no char basis and get the model adjustment directly,
+// matching the exact path (countTokens array branch).
+function estimateContentTokens(
+  content: MessageContent,
+  tokensPerChar: number,
+  modelName: string,
+): number {
+  if (typeof content === "string") {
+    return Math.ceil(content.length * tokensPerChar * ESTIMATION_PESSIMISM);
+  }
+  if (Array.isArray(content)) {
+    return content.reduce(
+      (sum, part) =>
+        sum +
+        (part.type === "text"
+          ? Math.ceil(
+              (part.text ?? "").length * tokensPerChar * ESTIMATION_PESSIMISM,
+            )
+          : getAdjustedTokenCountFromModel(countImageTokens(part), modelName)),
+      0,
+    );
+  }
+  return 0;
+}
+
 /**
  * Reconciles chat messages with available context length by intelligently pruning older messages
  * while preserving critical conversation elements.
@@ -560,10 +684,37 @@ function compileChatMessages({
     );
   }
 
-  // Now remove messages till we're under the limit
+  // Now remove messages till we're under the limit.
+  //
+  // Exact-counting budget (exthost-tokenizer-blocking.md): once the budget
+  // is exhausted, remaining messages are estimated with the calibrated
+  // tokens/char ratio of the exactly-counted prefix times a pessimism
+  // factor — counts are estimates anyway and overestimating only prunes a
+  // little earlier. The first message is always counted exactly so the
+  // ratio exists.
   let currentTotal = 0;
+  let exactTokens = 0;
+  let exactChars = 0;
+  let firstMessage = true;
+  const exactStart = performance.now();
   const historyWithTokens = msgsCopy.map((message) => {
-    const tokens = countChatMessageTokens(modelName, message);
+    let tokens: number;
+    if (
+      firstMessage ||
+      performance.now() - exactStart < EXACT_COUNT_BUDGET_MS
+    ) {
+      tokens = countChatMessageTokens(modelName, message);
+      exactTokens += tokens;
+      exactChars += chatMessageChars(message);
+      firstMessage = false;
+    } else {
+      // exactChars is never 0 here (empty messages were filtered and the
+      // first message is always counted); guard anyway.
+      const tokensPerChar = exactChars > 0 ? exactTokens / exactChars : 0.25;
+      tokens = countChatMessageTokens(modelName, message, (content) =>
+        estimateContentTokens(content, tokensPerChar, modelName),
+      );
+    }
     currentTotal += tokens;
     return {
       ...message,
