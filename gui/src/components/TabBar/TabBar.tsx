@@ -309,12 +309,7 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
   };
 
   return (
-    <TabBarContainer
-      ref={ref}
-      style={{
-        display: tabs.length === 1 ? "none" : "flex",
-      }}
-    >
+    <TabBarContainer ref={ref}>
       {tabs.map((tab) => (
         <Tab
           key={tab.id}

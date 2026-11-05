@@ -13,7 +13,12 @@ import {
   setIsSessionMetadataLoading,
   updateSessionMetadata,
 } from "../slices/sessionSlice";
-import { addTab, setTabTitle } from "../slices/tabsSlice";
+import {
+  addTab,
+  createFreshTab,
+  setTabTitle,
+  setTabs,
+} from "../slices/tabsSlice";
 import { ThunkApiType } from "../store";
 import { updateSelectedModelByRole } from "../thunks/updateSelectedModelByRole";
 
@@ -349,31 +354,49 @@ export const saveCurrentSession = createAsyncThunk<
 
 // "New Session" with a tab guarantee: the new session always opens in its
 // own tab and the previous session's tab stays reachable. The previous
-// session is saved in the background first — saveCurrentSession self-guards
-// on empty history and captures the old session state synchronously, so the
-// newSession dispatch below cannot clobber it. The new tab is added
-// unassigned and active; the TabBar session listener then binds the fresh
-// session to it (handleSessionChange "active tab has no session ID" branch,
-// the pattern of the former TabBar.handleNewTab). Relying on
-// handleSessionChange alone would create no tab for an empty session and
-// would absorb the new session into an unassigned active tab.
+// session is saved in the background first — saveCurrentSession captures the
+// old session state synchronously, so the newSession dispatch below cannot
+// clobber it. The new tab is added unassigned and active; the TabBar session
+// listener then binds the fresh session to it (handleSessionChange "active
+// tab has no session ID" branch, the pattern of the former
+// TabBar.handleNewTab). Relying on handleSessionChange alone would create no
+// tab for an empty session and would absorb the new session into an
+// unassigned active tab.
+//
+// Empty current session: nothing to preserve, so the active tab is replaced
+// by a fresh unassigned one instead of adding a new tab. Adding one would
+// strand the old tab on a session id that was never persisted — a zombie tab
+// whose click tries to load a nonexistent session.
 export const newSessionInNewTab = createAsyncThunk<void, void, ThunkApiType>(
   "session/newSessionInNewTab",
   async (_, { dispatch, getState }) => {
-    if (getState().session.history.length > 0) {
+    const hasHistory = getState().session.history.length > 0;
+    if (hasHistory) {
       void dispatch(
         saveCurrentSession({ openNewSession: false, generateTitle: true }),
       );
     }
 
-    const nextChatNumber = getState().tabs.tabs.length + 1;
+    const tabs = getState().tabs.tabs;
     dispatch(newSession());
-    dispatch(
-      addTab({
-        id: Date.now().toString(36) + Math.random().toString(36).substring(2),
-        title: `Chat ${nextChatNumber}`,
-        isActive: true,
-      }),
-    );
+    if (hasHistory) {
+      dispatch(
+        addTab({
+          id: Date.now().toString(36) + Math.random().toString(36).substring(2),
+          title: `Chat ${tabs.length + 1}`,
+          isActive: true,
+        }),
+      );
+    } else {
+      dispatch(
+        setTabs(
+          tabs.map((tab) =>
+            tab.isActive
+              ? { ...createFreshTab(), title: `Chat ${tabs.length}` }
+              : tab,
+          ),
+        ),
+      );
+    }
   },
 );

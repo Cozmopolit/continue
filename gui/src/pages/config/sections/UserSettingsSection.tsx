@@ -47,7 +47,6 @@ export function UserSettingsSection() {
   const promptPath = config.experimental?.promptPath || "";
 
   // TODO defaults are in multiple places, should be consolidated and probably not explicit here
-  const showSessionTabs = config.ui?.showSessionTabs ?? false;
   const continueAfterToolRejection =
     config.ui?.continueAfterToolRejection ?? false;
   const codeWrap = config.ui?.codeWrap ?? false;
@@ -96,13 +95,6 @@ export function UserSettingsSection() {
             <ConfigHeader title="Chat" variant="sm" />
             <Card>
               <div className="flex flex-col gap-4">
-                <UserSetting
-                  type="toggle"
-                  title="Show Session Tabs"
-                  description="Displays tabs above the chat as an alternative way to organize and access your sessions."
-                  value={showSessionTabs}
-                  onChange={(value) => handleUpdate({ showSessionTabs: value })}
-                />
                 <UserSetting
                   type="toggle"
                   title="Wrap Codeblocks"

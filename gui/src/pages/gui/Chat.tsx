@@ -105,9 +105,6 @@ export function Chat() {
   const ideMessenger = useContext(IdeMessengerContext);
   const reduxStore = useStore<RootState>();
   const onboardingCard = useOnboardingCard();
-  const showSessionTabs = useAppSelector(
-    (store) => store.config.config.ui?.showSessionTabs,
-  );
   const isStreaming = useAppSelector((state) => state.session.isStreaming);
   const [stepsOpen] = useState<(boolean | undefined)[]>([]);
   const mainTextInputRef = useRef<HTMLInputElement>(null);
@@ -366,7 +363,7 @@ export function Chat() {
 
   return (
     <>
-      {!!showSessionTabs && !isInEdit && <TabBar ref={tabsRef} />}
+      {!isInEdit && <TabBar ref={tabsRef} />}
       {widget}
 
       <StepsDiv
