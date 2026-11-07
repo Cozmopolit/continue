@@ -132,18 +132,48 @@ function keepLastCarriageReturnSegment(line: string): string {
   return "";
 }
 
+// Runs of up to this many identical consecutive non-blank lines pass
+// through verbatim — short runs are legitimate output (e.g. `whoami;
+// hostname` on one host, repeated check results), only longer runs are
+// redraw-frame floods.
+const MAX_VERBATIM_LINE_RUN = 3;
+
 function collapseRepeatedLines(text: string): string {
   const result: string[] = [];
-  let previous: string | undefined;
+  let runLine = "";
+  let runLength = 0;
+  const flushRun = () => {
+    if (runLength === 0) {
+      return;
+    }
+    // Long runs (redrawn frames) collapse to their first occurrence plus a
+    // count marker, so the collapse never silently drops information.
+    if (runLength > MAX_VERBATIM_LINE_RUN) {
+      result.push(runLine, `(previous line repeated ${runLength} times)`);
+    } else {
+      for (let i = 0; i < runLength; i++) {
+        result.push(runLine);
+      }
+    }
+    runLength = 0;
+  };
   for (const line of text.split("\n")) {
-    // Blank lines are never collapsed; runs of identical non-blank lines
-    // (redrawn frames) collapse to their first occurrence.
-    if (line.trim() !== "" && line === previous) {
+    // runLength > 0 is load-bearing: a blank line must break a run even
+    // when the following line matches runLine again.
+    if (runLength > 0 && line === runLine && line.trim() !== "") {
+      runLength++;
       continue;
     }
-    result.push(line);
-    previous = line;
+    flushRun();
+    if (line.trim() === "") {
+      // Blank lines are never collapsed.
+      result.push(line);
+    } else {
+      runLine = line;
+      runLength = 1;
+    }
   }
+  flushRun();
   return result.join("\n");
 }
 

@@ -122,8 +122,13 @@ Pipeline (in dieser Reihenfolge):
 2. **Overwrite-Normalisierung:** `\r\n` → `\n`; pro Zeile nur das
    letzte `\r`-Segment behalten (Carriage-Return-Emulation —
    Progress-Bar-Frames kollabieren zum letzten Frame).
-3. **Redraw-Kollaps:** Runs identischer, nicht-leerer Zeilen auf eine
-   Occurrence falten. Leer-/Whitespace-Zeilen werden nicht angefasst.
+3. **Redraw-Kollaps (verlustfrei):** Runs identischer, nicht-leerer
+   Zeilen oberhalb einer Verbatim-Schwelle (`MAX_VERBATIM_LINE_RUN = 3`)
+   falten auf eine Occurrence plus Zählmarker
+   `(previous line repeated N times)`. Kürzere Runs bleiben unangetastet
+   — legitime Wiederholungen (z. B. `whoami; hostname` auf einem Host)
+   sind kein Redraw-Rauschen. Leer-/Whitespace-Zeilen werden nicht
+   angefasst und brechen Runs.
 4. **Cap (Tail-Erhalt, CLI-Konvention):** zuerst Zeilenlimit
    `MAX_OUTPUT_LINES = 500` (die letzten 500 Zeilen bleiben, Marker
    `(previous <n> lines truncated)`), dann Zeichenlimit
