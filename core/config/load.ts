@@ -485,7 +485,7 @@ async function intermediateToFinalConfig({
       embed: newEmbedder ?? null,
       autocomplete: null,
       rerank: newReranker ?? null,
-      summarize: null, // Not implemented
+      summarize: null, // Rectified from GlobalContext on load
       subagent: null,
     },
     rules: [],

@@ -676,8 +676,10 @@ export class Core {
     });
 
     on("conversation/compact", async (msg) => {
-      const currentModel = (await this.configHandler.loadConfig()).config
-        ?.selectedModelByRole.chat;
+      const config = (await this.configHandler.loadConfig()).config;
+      const currentModel =
+        config?.selectedModelByRole.summarize ??
+        config?.selectedModelByRole.chat;
 
       if (!currentModel) {
         throw new Error("No chat model selected");
@@ -698,8 +700,10 @@ export class Core {
     });
 
     on("conversation/forkWithSummary", async (msg) => {
-      const currentModel = (await this.configHandler.loadConfig()).config
-        ?.selectedModelByRole.chat;
+      const config = (await this.configHandler.loadConfig()).config;
+      const currentModel =
+        config?.selectedModelByRole.summarize ??
+        config?.selectedModelByRole.chat;
 
       if (!currentModel) {
         throw new Error("No chat model selected");

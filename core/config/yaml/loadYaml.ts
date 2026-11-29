@@ -185,7 +185,7 @@ export async function configYamlToContinueConfig(options: {
       embed: null,
       autocomplete: null,
       rerank: null,
-      summarize: null,
+      summarize: null, // Rectified from GlobalContext on load
       subagent: null,
     },
     rules: [],

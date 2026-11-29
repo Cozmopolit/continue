@@ -1,0 +1,32 @@
+﻿---
+title: Summarize Role
+description: Summarize model role
+keywords: [summarize, model, role, compaction]
+sidebar_position: 7
+---
+
+When a conversation is compacted (or forked with a summary), a model with the `summarize` role generates the summary that replaces the earlier history. Summaries are long-input/short-output calls, so a smaller, cheaper model is often a good fit.
+
+If no model is selected for the `summarize` role, the [chat](/customize/model-roles/chat) model is used instead.
+
+## Recommended Summarize models
+
+<Info>
+
+  For the latest model recommendations, see our [comprehensive model recommendations](/customize/models#recommended-models).
+
+</Info>
+
+Most Chat models work well for summarization. Since the input is long and the output is short, prefer a cheaper model with a strong prompt-cache discount.
+
+## Selecting a Summarize model
+
+You can select the active model for the `summarize` role in the `Models` section of the config page under "Additional model roles", or by setting the role in your `config.yaml` model block using `roles`:
+
+```yaml
+models:
+  - name: My Summarize Model
+    provider: openai
+    model: gpt-5-mini
+    roles: [summarize]
+```

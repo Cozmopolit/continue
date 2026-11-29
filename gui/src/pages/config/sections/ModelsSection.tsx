@@ -174,7 +174,7 @@ export function ModelsSection() {
           isOpen={showAdditionalRoles}
           onToggle={() => setShowAdditionalRoles(!showAdditionalRoles)}
           title="Additional model roles"
-          subtitle="Apply, Embed, Rerank"
+          subtitle="Apply, Embed, Rerank, Summarize"
         >
           <div className="flex flex-col">
             <ModelRoleRow
@@ -212,6 +212,19 @@ export function ModelsSection() {
               onSelect={(model) => handleRoleUpdate("rerank", model)}
               onConfigure={handleConfigureModel}
               setupURL="https://docs.continue.dev/customize/model-roles/reranking"
+            />
+
+            <Divider />
+
+            <ModelRoleRow
+              role="summarize"
+              displayName="Summarize"
+              description="Used to generate conversation compaction summaries"
+              models={config.modelsByRole.summarize}
+              selectedModel={config.selectedModelByRole.summarize ?? undefined}
+              onSelect={(model) => handleRoleUpdate("summarize", model)}
+              onConfigure={handleConfigureModel}
+              setupURL="https://docs.continue.dev/customize/model-roles/summarize"
             />
           </div>
         </Toggle>

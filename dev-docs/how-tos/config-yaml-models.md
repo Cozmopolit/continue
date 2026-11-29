@@ -291,17 +291,18 @@ Konsequenzen:
 - Wird `roles` weggelassen, bekommt das Modell
   **`[chat, summarize, apply, edit]`** (`core/config/yaml/loadYaml.ts`,
   `defaultModelRoles`) — jedes Modell ist also automatisch Summarize-Kandidat.
-- **Aber:** Die Rolle `summarize` ist im Fork derzeit ohne Funktion.
-  Compaction (`conversation/compact`, `core/core.ts`) und Session-Fork mit
-  Summary nehmen immer **`selectedModelByRole.chat` — das gerade aktive
-  Chat-Modell** (`core/util/conversationCompaction.ts`), mit leeren
-  Completion-Options, d. h. mit dessen konfiguriertem `maxTokens` (§3.3).
-  Die GUI-Rollenauswahl kennt `summarize` ebenfalls nicht
-  („summarize not implemented yet", `core/config/selectedModels.ts`).
+- Die Rolle `summarize` wird von Compaction und Session-Fork mit Summary
+  verwendet: `conversation/compact` und `conversation/forkWithSummary`
+  (`core/core.ts`) wählen **`selectedModelByRole.summarize ??
+selectedModelByRole.chat`** und rufen damit
+  `generateConversationSummary` (`core/util/conversationCompaction.ts`) mit
+  leeren Completion-Options auf, d. h. mit dem konfigurierten `maxTokens`
+  des gewählten Modells (§3.3). Die GUI-Rollenauswahl („Additional model
+  roles") kennt die Rolle ebenfalls (`core/config/selectedModels.ts`).
 - Beobachtung „Compaction-Summary endet mitten im Satz" ⇒ das aktive
-  Chat-Modell läuft in sein `maxTokens`-Limit (oft der 4096-Fallback aus
-  §3.3). Fix: `maxTokens` des Chat-Modells hochsetzen — ein separates
-  Summarize-Modell einzutragen bringt nichts.
+  Summarize-Modell (bzw. das Chat-Modell als Fallback) läuft in sein
+  `maxTokens`-Limit (oft der 4096-Fallback aus §3.3). Fix: `maxTokens` des
+  gewählten Summarize-Modells hochsetzen.
 
 ### 3.5 requestOptions: erlaubte Keys, `extraBodyProperties`, tote Keys
 
