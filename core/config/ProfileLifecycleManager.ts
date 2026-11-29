@@ -2,6 +2,7 @@ import {
   ConfigResult,
   ConfigValidationError,
   FullSlug,
+  ModelRole,
 } from "@continuedev/config-yaml";
 
 import {
@@ -29,6 +30,12 @@ export class ProfileLifecycleManager {
   private savedConfigResult: ConfigResult<ContinueConfig> | undefined;
   private savedBrowserConfigResult?: ConfigResult<BrowserSerializedContinueConfig>;
   private pendingConfigPromise?: Promise<ConfigResult<ContinueConfig>>;
+  // runtime-stable-model-selection.md: per-profile snapshot of the last
+  // selected model titles. globalContext.json is read (via rectify in
+  // doLoadConfig) only on the first load of this profile; runtime reloads
+  // carry this snapshot over instead of re-reading the global file.
+  // Deliberately NOT cleared in clearConfig() — survives profile switches.
+  private selectedModelTitles?: Partial<Record<ModelRole, string | null>>;
 
   constructor(
     private readonly profileLoader: IProfileLoader,
@@ -54,6 +61,13 @@ export class ProfileLifecycleManager {
     this.pendingConfigPromise = undefined;
 
     return this.loadConfig(additionalContextProviders, true);
+  }
+
+  // runtime-stable-model-selection.md: explicit selection from this window
+  // (e.g. config/updateSelectedModel) — recorded in the snapshot so the
+  // following reload keeps it instead of reverting to the global file.
+  setSelectedModelRole(role: ModelRole, title: string | null) {
+    this.selectedModelTitles = { ...this.selectedModelTitles, [role]: title };
   }
 
   async loadConfig(
@@ -100,6 +114,40 @@ export class ProfileLifecycleManager {
         }
 
         if (result.config) {
+          // runtime-stable-model-selection.md: on runtime reloads, carry the
+          // last selection over by title match instead of letting rectify
+          // re-apply the global globalContext.json selection (which changes
+          // when another window switches its model). On the initial load no
+          // snapshot exists yet — rectify's globalContext read is the boot
+          // value and is kept.
+          if (forceReload && this.selectedModelTitles && result.config) {
+            const roles = Object.keys(this.selectedModelTitles) as ModelRole[];
+            for (const role of roles) {
+              const title = this.selectedModelTitles[role];
+              if (title == null) {
+                continue;
+              }
+              const match = result.config.modelsByRole[role]?.find(
+                (m) => m.title === title,
+              );
+              if (match) {
+                result.config.selectedModelByRole[role] = match;
+              }
+              // No match (model removed from config): keep rectify's
+              // fallback for this role.
+            }
+          }
+          if (result.config) {
+            this.selectedModelTitles = Object.fromEntries(
+              (
+                Object.keys(result.config.selectedModelByRole) as ModelRole[]
+              ).map((role) => [
+                role,
+                result.config!.selectedModelByRole[role]?.title ?? null,
+              ]),
+            );
+          }
+
           // Add registered context providers
           result.config.contextProviders = (
             result.config.contextProviders ?? []

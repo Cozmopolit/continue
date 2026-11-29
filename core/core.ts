@@ -494,6 +494,13 @@ export class Core {
         msg.data.role,
         msg.data.title,
       );
+      // runtime-stable-model-selection.md: record this window's own switch in
+      // the profile's snapshot BEFORE the reload, otherwise the reload would
+      // carry over the previous selection and revert the change.
+      this.configHandler.currentProfile?.setSelectedModelRole(
+        msg.data.role,
+        msg.data.title,
+      );
       await this.configHandler.reloadConfig(
         "Selected model update (config/updateSelectedModel message)",
       );
