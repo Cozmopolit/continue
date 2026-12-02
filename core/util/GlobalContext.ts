@@ -35,6 +35,9 @@ export type GlobalContextType = {
   // "mcp/setProxyEndpointSelection" protocol message; read during
   // doLoadConfig. Overrides the YAML admin default (includeEndpoints).
   proxyEndpointSelection: { [serverId: string]: string[] };
+  // Per-user connection preference per MCP server
+  // (persist-mcp-server-enabled.md). Absence means enabled.
+  disabledMcpServerIds: string[];
   cliSelectedModel?: string; // CLI-specific model selection for unauthenticated users
 
   /**

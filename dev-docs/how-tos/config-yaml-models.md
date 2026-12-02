@@ -186,7 +186,23 @@ mcpServers:
   (`experimental.modelContextProtocolServers`) werden nicht unterstützt:
   sie bekommen positional ids und gelten immer als nichts-ausgewählt.
 
-### 2.5 Grenzen von Weg A
+### 2.5 Server-Verbindung persistieren
+
+**Disconnect** im Menü einer MCP-Serverkarte deaktiviert diese Verbindung
+persistent (GlobalContext `disabledMcpServerIds`, per `server.id`). Schon der
+erste Verbindungsversuch nach dem Start wird damit für abgewählte Server
+übersprungen. Sie liefern keine Tools für den Modellkontext, bis sie durch
+**Reload** auf der deaktivierten Karte explizit wieder aktiviert werden.
+
+- Die Wahl ist lokal pro Installation und gilt über Sessions, Profile und
+  Config-Reloads hinweg; sie ist kein YAML-Feld.
+- Ohne gespeicherte Auswahl bleibt ein konfigurierter Server aktiviert.
+- Server-IDs nicht mehr vorhandener/umbenannter Server sind wirkungslos. Eine
+  neue Server-ID beginnt mit dem Default „aktiviert“.
+- Die separate Tool-Gruppenpolicy **include/exclude** ist unabhängig davon:
+  Sie filtert Werkzeuge im GUI, ohne die MCP-Verbindung zu beenden.
+
+### 2.6 Grenzen von Weg A
 
 - **Always tunnel:** entdeckte Modelle gehen niemals direkt. MCP-Verbindung
   weg ⇒ Modell weg (kein Fallback, by design).

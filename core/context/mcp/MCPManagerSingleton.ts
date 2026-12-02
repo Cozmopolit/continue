@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 import { InternalMcpOptions, MCPServerStatus } from "../..";
+import { GlobalContext } from "../../util/GlobalContext";
 import MCPConnection, { MCPExtras } from "./MCPConnection";
 
 export class MCPManagerSingleton {
@@ -16,6 +17,17 @@ export class MCPManagerSingleton {
   public connections: Map<string, MCPConnection> = new Map();
 
   private abortController: AbortController = new AbortController();
+  // Boot-time snapshot, updated only by explicit enable/disable actions.
+  // Once initialized, disk writes by another window must not undo this
+  // process's state through an unrelated config reload.
+  // (persist-mcp-server-enabled.md)
+  private disabledServerIds: Set<string> | undefined;
+
+  private getDisabledServerIds(): Set<string> {
+    return (this.disabledServerIds ??= new Set(
+      new GlobalContext().get("disabledMcpServerIds") ?? [],
+    ));
+  }
 
   private constructor() {}
 
@@ -27,6 +39,13 @@ export class MCPManagerSingleton {
   }
 
   async setEnabled(serverId: string, enabled: boolean) {
+    const disabled = this.getDisabledServerIds();
+    if (enabled) {
+      disabled.delete(serverId);
+    } else {
+      disabled.add(serverId);
+    }
+
     const conn = this.connections.get(serverId);
     if (conn) {
       if (enabled) {
@@ -105,7 +124,13 @@ export class MCPManagerSingleton {
         }
       } else {
         refresh = true;
-        this.connections.set(server.id, new MCPConnection(server, extras));
+        const connection = new MCPConnection(server, extras);
+        // Set this before refreshConnections: connectClient's disabled guard
+        // then suppresses the initial attempt, not just subsequent reloads.
+        if (this.getDisabledServerIds().has(server.id)) {
+          connection.status = "disabled";
+        }
+        this.connections.set(server.id, connection);
       }
     });
 

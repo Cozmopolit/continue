@@ -443,12 +443,24 @@ class MCPConnection {
     if (this.transport instanceof StreamableHTTPClientTransport) {
       unregisterStreamableOAuthTransport(this.options.id, this.transport);
     }
-    await this.client.close();
-    await this.transport.close();
-    this.proxyCapabilities = undefined;
-    this.proxyEndpoints = undefined;
-    this.proxyKey = undefined;
-    this.status = disable ? "disabled" : "not-connected";
+    // A persisted disable must win even when closing a stale transport
+    // rejects. It also prevents the manager refresh triggered by that close
+    // from immediately reconnecting it (persist-mcp-server-enabled.md).
+    //
+    // Assignment before the awaits is safe: connectClient can start only
+    // after its caller yields, by which time this assignment has happened.
+    if (disable) {
+      this.status = "disabled";
+    }
+    try {
+      await this.client.close();
+      await this.transport.close();
+    } finally {
+      this.proxyCapabilities = undefined;
+      this.proxyEndpoints = undefined;
+      this.proxyKey = undefined;
+      this.status = disable ? "disabled" : "not-connected";
+    }
   }
 
   getStatus(): MCPServerStatus {

@@ -512,6 +512,16 @@ export class Core {
     });
     on("mcp/setServerEnabled", async (msg) => {
       const { id, enabled } = msg.data;
+      // persist-mcp-server-enabled.md: this explicit GUI choice owns the
+      // manager's boot-time preference, including ids missing at the moment.
+      const current = this.globalContext.get("disabledMcpServerIds") ?? [];
+      const disabled = new Set(current);
+      if (enabled) {
+        disabled.delete(id);
+      } else {
+        disabled.add(id);
+      }
+      this.globalContext.update("disabledMcpServerIds", [...disabled]);
       await MCPManagerSingleton.getInstance().setEnabled(id, enabled);
     });
     on("mcp/setProxyEndpointSelection", async (msg) => {
