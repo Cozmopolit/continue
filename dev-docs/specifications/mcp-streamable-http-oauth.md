@@ -87,16 +87,22 @@ bespoke refresh loop are added on the streamable-http side.
    the provider synchronously — its `redirectUrl` already defaults to
    `http://localhost:3000` and is refined by `ensureRedirectUrl()`.
 
-3. **Drive the authorization round-trip.** With `authProvider` attached, the
-   SDK throws `UnauthorizedError` from `connect` when login is needed. The
-   existing `performAuth` flow (browser open + loopback callback in
-   `MCPOauth.ts`) already handles the redirect and code exchange; on
-   `AUTHORIZED` it calls `MCPManagerSingleton.refreshConnection(serverId)`,
-   which reconnects with tokens now present (equivalent to the SDK's
-   `finishAuth`-then-retry). Ensure `is401Error` also recognizes
-   `UnauthorizedError` so `isProtectedResource` is set for streamable-http,
-   and ensure the `mcp/authenticate` / `mcp/removeAuthentication` affordance is
-   offered for streamable-http connections, not only SSE.
+3. **Drive the authorization round-trip on its originating transport.** With
+   `authProvider` attached, the SDK throws `UnauthorizedError` from `connect`
+   after `redirectToAuthorization`. The loopback callback must then call
+   `finishAuth(code)` on the **same `StreamableHTTPClientTransport` instance**
+   that generated the authorization URL. A fresh provider/connection alone is
+   insufficient: the originating transport owns resource metadata discovered
+   from the 401 response. Its provider is linked to that transport at
+   construction; `redirectToAuthorization` binds the browser authorization
+   `state` to the registered connection id; the callback resolves that exact
+   transport, awaits `finishAuth`, and only then reconnects. The
+   `mcp/startAuthentication` handler uses the same binding if a flow is
+   explicitly restarted. The HTTP response reports success only after the
+   token exchange completes. `is401Error` recognizes `UnauthorizedError` so
+   `isProtectedResource` is set for streamable-http; the
+   `mcp/startAuthentication` / `mcp/removeAuthentication` affordance is
+   transport-agnostic.
 
 4. **Token refresh.** Rely on the SDK: per request it consults
    `authProvider.tokens()` and, on expiry/401, uses the stored `refresh_token`
@@ -104,18 +110,17 @@ bespoke refresh loop are added on the streamable-http side.
    `grant_types`). If the SDK cannot recover, the user re-runs
    `mcp/authenticate`.
 
-**Flow precedence (R1):** the SDK drives the OAuth flow for streamable-http
-via the attached `authProvider` (redirect → `finishAuth` → reconnect).
-`performAuth` remains the driver for SSE and for the explicit
-`mcp/startAuthentication` button. The two must not open a second browser flow
-concurrently for the same server — the existing `authenticatingContexts` map
-keyed by server URL is the guard.
+**Flow binding (R1):** the SDK drives the OAuth flow for streamable-http via
+the attached `authProvider` (redirect → `finishAuth` → reconnect). `performAuth`
+remains the driver for SSE; an explicit `mcp/startAuthentication` for a
+streamable server likewise completes through the originating transport's
+state-to-transport binding, not through the SSE token-exchange callback path.
 
 **Header precedence (R2):** when a static `apiKey` is configured it takes
-precedence and is sent as the `Authorization` header; the OAuth provider then
-serves only token storage/refresh. When no `apiKey` is set, the SDK injects the
-OAuth token itself — the manual `Authorization` header must not be set a second
-time for streamable-http.
+precedence and is sent as the `Authorization` header; no OAuth provider is
+attached to that transport. When no `apiKey` is set, the SDK injects the OAuth
+token itself — the manual `Authorization` header must not be set a second time
+for streamable-http.
 
 ## Implementation Checklist
 

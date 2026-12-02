@@ -2,6 +2,7 @@ import {
   OAuthClientProvider,
   auth,
 } from "@modelcontextprotocol/sdk/client/auth.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   OAuthClientInformationFull,
   OAuthClientInformationSchema,
@@ -19,19 +20,60 @@ import { GlobalContext, GlobalContextType } from "../../util/GlobalContext";
 interface MCPOauthContext {
   serverId: string;
   ide: IDE;
-  state?: string;
 }
 const authenticatingContexts = new Map<string, MCPOauthContext>();
 
 // Map state parameters to server URLs for OAuth callback matching
 const stateToServerUrl = new Map<string, string>();
 
+// finishAuth must run on the originating streamable transport: it owns the
+// resource metadata discovered from the 401 response. State -> transport is
+// bound at the actual browser redirect, never guessed from the callback URL.
+const streamableTransports = new Map<string, StreamableHTTPClientTransport>();
+const stateToStreamableServerId = new Map<string, string>();
+
+export function bindStreamableOAuthState(
+  state: string,
+  transport: StreamableHTTPClientTransport,
+) {
+  for (const [serverId, candidate] of streamableTransports) {
+    if (candidate === transport) {
+      stateToStreamableServerId.set(state, serverId);
+      return;
+    }
+  }
+  throw new Error(
+    "Cannot bind OAuth state: streamable transport is not registered",
+  );
+}
+
+export function registerStreamableOAuthTransport(
+  serverId: string,
+  transport: StreamableHTTPClientTransport,
+) {
+  streamableTransports.set(serverId, transport);
+}
+
+export function unregisterStreamableOAuthTransport(
+  serverId: string,
+  transport: StreamableHTTPClientTransport,
+) {
+  if (streamableTransports.get(serverId) === transport) {
+    streamableTransports.delete(serverId);
+    for (const [state, id] of stateToStreamableServerId) {
+      if (id === serverId) {
+        stateToStreamableServerId.delete(state);
+      }
+    }
+  }
+}
+
 const PORT = 3000;
 
 let serverInstance: http.Server | null = null;
 
 const createServerForOAuth = () =>
-  http.createServer((req, res) => {
+  http.createServer(async (req, res) => {
     try {
       if (!req.url) {
         throw new Error("no url found");
@@ -45,7 +87,9 @@ const createServerForOAuth = () =>
       const code = parsedUrl.query["code"] as string;
       const state = parsedUrl.query["state"] as string | undefined;
 
-      void handleMCPOauthCode(code, state);
+      // Only report success after the authorization code was exchanged. For
+      // streamable-http that also completes the SDK's transport-specific flow.
+      await handleMCPOauthCode(code, state);
 
       const html = `
 <!DOCTYPE html>
@@ -75,6 +119,7 @@ export class MCPConnectionOauthProvider implements OAuthClientProvider {
   constructor(
     public oauthServerUrl: string,
     private ide: IDE,
+    private streamableTransport?: StreamableHTTPClientTransport,
   ) {
     this.globalContext = new GlobalContext();
     // Set default redirect URL immediately for synchronous access
@@ -103,13 +148,6 @@ export class MCPConnectionOauthProvider implements OAuthClientProvider {
     return this._redirectUrl;
   }
 
-  getRedirectUrlWithState(state: string): string {
-    // Add state parameter to redirect URL
-    const urlObj = new URL(this._redirectUrl);
-    urlObj.searchParams.set("state", state);
-    return urlObj.toString();
-  }
-
   async ensureRedirectUrl(): Promise<string> {
     // Wait for initialization to complete before returning
     await this._redirectUrlInitialized;
@@ -117,14 +155,8 @@ export class MCPConnectionOauthProvider implements OAuthClientProvider {
   }
 
   get clientMetadata() {
-    // Generate state parameter if needed
-    const state = authenticatingContexts.get(this.oauthServerUrl)?.state;
-    const redirectUri = state
-      ? this.getRedirectUrlWithState(state)
-      : this.redirectUrl;
-
     return {
-      redirect_uris: [redirectUri],
+      redirect_uris: [this.redirectUrl],
       token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
@@ -204,13 +236,41 @@ export class MCPConnectionOauthProvider implements OAuthClientProvider {
     this._clearOauthStorage();
   }
 
+  state() {
+    // The SDK does not generate a state if the provider omits this method.
+    // Bind this real authorization state to the issuing flow/server, not a
+    // second value generated separately before the SDK starts authorization.
+    const state = uuidv4();
+    if (authenticatingContexts.has(this.oauthServerUrl)) {
+      stateToServerUrl.set(state, this.oauthServerUrl);
+    }
+    return state;
+  }
+
+  setStreamableTransport(transport: StreamableHTTPClientTransport) {
+    this.streamableTransport = transport;
+  }
+
   async redirectToAuthorization(authorizationUrl: URL) {
     // Ensure redirect URL is initialized before proceeding
     await this.ensureRedirectUrl();
 
-    // Only create and start local server if using localhost redirect
-    // For web-based VS Code, the redirect will be handled by VS Code's built-in mechanism
-    if (!this.ide.getExternalUri || this._redirectUrl.includes("localhost")) {
+    // The SDK supplies the OAuth state in the authorization URL. Binding it
+    // here (rather than parsing it back on callback) completes the exact
+    // authorization -> transport -> finishAuth association independent of URL.
+    if (this.streamableTransport) {
+      const state = authorizationUrl.searchParams.get("state");
+      if (!state) {
+        throw new Error("MCP OAuth authorization URL has no state parameter");
+      }
+      bindStreamableOAuthState(state, this.streamableTransport);
+    }
+
+    // Only create the callback listener for the loopback redirect. The
+    // browser-facing URI may instead be VS Code's external mapping; test the
+    // loopback HTTP server through its actual bound address when needed.
+    const loopbackUrl = new URL(this._redirectUrl);
+    if (loopbackUrl.hostname === "localhost") {
       if (!serverInstance) {
         serverInstance = createServerForOAuth();
       }
@@ -253,82 +313,73 @@ export async function getOauthToken(mcpServerUrl: string, ide: IDE) {
  * if not, starts the authentication process by opening a webpage url
  */
 export async function performAuth(serverId: string, url: string, ide: IDE) {
-  const authProvider = new MCPConnectionOauthProvider(url, ide);
+  // A manual Authenticate click may need to finish an already-created SDK
+  // transport, too. Its provider shares token storage with this temporary one,
+  // while the callback completes the original transport via finishAuth.
+  const authProvider = new MCPConnectionOauthProvider(
+    url,
+    ide,
+    streamableTransports.get(serverId),
+  );
   // Ensure redirect URL is ready before starting auth
   await authProvider.ensureRedirectUrl();
 
-  // Generate a unique state parameter for this auth flow
-  const state = uuidv4();
-
-  // Store context for this specific server with state
-  authenticatingContexts.set(url, {
-    serverId,
-    ide,
-    state,
-  });
-
-  // Map state to server URL for callback matching
-  stateToServerUrl.set(state, url);
+  authenticatingContexts.set(url, { serverId, ide });
 
   try {
-    return await auth(authProvider, {
-      serverUrl: url,
-    });
+    return await auth(authProvider, { serverUrl: url });
   } catch (error) {
-    // Clean up on error
     authenticatingContexts.delete(url);
-    stateToServerUrl.delete(state);
     throw error;
   }
 }
 
 /**
- * handle the authentication code received from the oauth redirect
+ * Handle the authorization code received from the OAuth redirect. Streamable
+ * HTTP must finish on its originating transport; the SSE flow has its own
+ * provider/context path. The callback's response depends on this completing,
+ * so errors are deliberately allowed to reach the HTTP handler.
  */
 async function handleMCPOauthCode(authorizationCode: string, state?: string) {
-  let serverUrl: string | undefined;
-  let context: MCPOauthContext | undefined;
+  const streamableServerId = state
+    ? stateToStreamableServerId.get(state)
+    : undefined;
 
-  if (state) {
-    // Use state parameter to find the correct server
-    serverUrl = stateToServerUrl.get(state);
-    if (serverUrl) {
-      context = authenticatingContexts.get(serverUrl);
+  if (streamableServerId) {
+    const transport = streamableTransports.get(streamableServerId);
+    if (!transport) {
+      throw new Error("MCP OAuth streamable transport no longer exists");
     }
-  } else {
-    // Fallback: if no state or single context, use the first one
-    const contexts = Array.from(authenticatingContexts.entries());
-    if (contexts.length === 1) {
-      [serverUrl, context] = contexts[0];
-    }
-  }
 
-  if (!context || !serverUrl) {
-    console.error("No matching authenticating context found for state:", state);
+    await transport.finishAuth(authorizationCode);
+    await closeOauthServer();
+    unregisterStreamableOAuthTransport(streamableServerId, transport);
+    const { MCPManagerSingleton } = await import("./MCPManagerSingleton");
+    await MCPManagerSingleton.getInstance().refreshConnection(
+      streamableServerId,
+    );
+    const urlFromState = state ? stateToServerUrl.get(state) : undefined;
+    if (urlFromState) {
+      authenticatingContexts.delete(urlFromState);
+      stateToServerUrl.delete(state!);
+    }
     return;
   }
 
+  const urlFromState = state ? stateToServerUrl.get(state) : undefined;
+  const serverUrl =
+    urlFromState ??
+    (authenticatingContexts.size === 1
+      ? authenticatingContexts.keys().next().value
+      : undefined);
+  const context = serverUrl ? authenticatingContexts.get(serverUrl) : undefined;
+
+  if (!serverUrl || !context) {
+    throw new Error("No matching authenticating MCP OAuth context found");
+  }
+
   const { ide, serverId } = context;
-
   try {
-    if (!serverUrl) {
-      throw new Error("No MCP server url found for authentication");
-    }
-    if (!authorizationCode) {
-      throw new Error(`No MCP authorization code found for ${serverUrl}`);
-    }
-
-    // Close the server before processing auth
-    if (serverInstance) {
-      await new Promise<void>((resolve) => {
-        serverInstance!.close(() => {
-          console.debug("Server for MCP Oauth process was closed");
-          serverInstance = null;
-          resolve();
-        });
-      });
-    }
-
     const authProvider = new MCPConnectionOauthProvider(serverUrl, ide);
     await authProvider.ensureRedirectUrl();
     const authStatus = await auth(authProvider, {
@@ -336,22 +387,35 @@ async function handleMCPOauthCode(authorizationCode: string, state?: string) {
       authorizationCode,
     });
 
-    if (authStatus === "AUTHORIZED") {
-      const { MCPManagerSingleton } = await import("./MCPManagerSingleton"); // put dynamic import to avoid cyclic imports
-      await MCPManagerSingleton.getInstance().refreshConnection(serverId);
+    if (authStatus !== "AUTHORIZED") {
+      throw new Error("MCP OAuth authorization did not complete");
     }
+
+    await closeOauthServer();
+    const { MCPManagerSingleton } = await import("./MCPManagerSingleton");
+    await MCPManagerSingleton.getInstance().refreshConnection(serverId);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     console.error("OAuth authorization failed:", errorMessage);
-    if (context?.ide) {
-      await context.ide.showToast("error", `OAuth failed: ${errorMessage}`);
-    }
+    await context.ide.showToast("error", `OAuth failed: ${errorMessage}`);
+    throw error;
   } finally {
-    // Always clean up the context and state mapping
     authenticatingContexts.delete(serverUrl);
     if (state) {
       stateToServerUrl.delete(state);
     }
+  }
+}
+
+async function closeOauthServer() {
+  if (serverInstance) {
+    await new Promise<void>((resolve) => {
+      serverInstance!.close(() => {
+        console.debug("Server for MCP Oauth process was closed");
+        serverInstance = null;
+        resolve();
+      });
+    });
   }
 }
 

@@ -1,10 +1,23 @@
 import fs from "node:fs";
+import http from "http";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { GlobalContext } from "../../util/GlobalContext";
 import { getGlobalContextFilePath } from "../../util/paths";
-import { getOauthToken, performAuth, removeMCPAuth } from "./MCPOauth";
+import {
+  createMCPOAuthProvider,
+  getOauthToken,
+  performAuth,
+  registerStreamableOAuthTransport,
+  removeMCPAuth,
+} from "./MCPOauth";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { MCPManagerSingleton } from "./MCPManagerSingleton";
 
-// Mock the MCP SDK auth module
+// The real MCP auth SDK is mocked, but the callback HTTP handler is exercised.
+// Its adapter is substituted so this test never depends on machine port 3000.
+vi.mock("http", () => ({
+  default: { createServer: vi.fn() },
+}));
 vi.mock("@modelcontextprotocol/sdk/client/auth.js", () => ({
   auth: vi.fn(),
 }));
@@ -23,8 +36,27 @@ describe("MCPOauth", () => {
   let mockIde: any;
   let mockMcpServerId: string;
   let mockMcpServerUrl: string;
+  let callbackHandler: http.RequestListener | undefined;
+  const callbackServer = {
+    listening: false,
+    listen: vi.fn((_port: number, callback: () => void) => {
+      callbackServer.listening = true;
+      callback();
+    }),
+    close: vi.fn((callback: () => void) => {
+      callbackServer.listening = false;
+      callback();
+    }),
+    on: vi.fn(),
+  };
 
   beforeEach(() => {
+    callbackHandler = undefined;
+    callbackServer.listening = false;
+    vi.mocked(http.createServer).mockImplementation(((handler: any) => {
+      callbackHandler = handler;
+      return callbackServer;
+    }) as any);
     // file is present in the core/test directory
     globalContextFilePath = getGlobalContextFilePath();
     if (fs.existsSync(globalContextFilePath)) {
@@ -47,6 +79,50 @@ describe("MCPOauth", () => {
     if (fs.existsSync(globalContextFilePath)) {
       fs.unlinkSync(globalContextFilePath);
     }
+  });
+
+  describe("streamable HTTP OAuth callback", () => {
+    test("finishes the transport that originated the browser authorization", async () => {
+      const finishAuth = vi.fn().mockResolvedValue(undefined);
+      const transport = {
+        finishAuth,
+      } as unknown as StreamableHTTPClientTransport;
+      const refreshConnection = vi.fn().mockResolvedValue(undefined);
+      vi.mocked(MCPManagerSingleton.getInstance).mockReturnValue({
+        refreshConnection,
+      } as any);
+
+      registerStreamableOAuthTransport(mockMcpServerId, transport);
+      const provider = createMCPOAuthProvider(mockMcpServerUrl, mockIde);
+      provider.setStreamableTransport(transport);
+      const authorizationUrl = new URL("https://auth.example/authorize");
+      authorizationUrl.searchParams.set("state", provider.state());
+
+      await provider.redirectToAuthorization(authorizationUrl);
+      const state = authorizationUrl.searchParams.get("state");
+      const response = {
+        writeHead: vi.fn(),
+        end: vi.fn(),
+      };
+      expect(callbackHandler).toBeDefined();
+      await callbackHandler!(
+        {
+          url: `/?code=integration-test-code&state=${state}`,
+        } as http.IncomingMessage,
+        response as unknown as http.ServerResponse,
+      );
+
+      expect(response.writeHead).toHaveBeenCalledWith(
+        200,
+        expect.objectContaining({ "Content-Type": "text/html" }),
+      );
+      expect(response.end).toHaveBeenCalledWith(
+        expect.stringContaining("Authentication Complete"),
+      );
+      expect(finishAuth).toHaveBeenCalledWith("integration-test-code");
+      expect(refreshConnection).toHaveBeenCalledWith(mockMcpServerId);
+      expect(mockIde.openUrl).toHaveBeenCalledWith(authorizationUrl.toString());
+    });
   });
 
   describe("getOauthToken", () => {

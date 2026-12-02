@@ -41,7 +41,12 @@ import {
 } from "../..";
 import { resolveRelativePathInDir } from "../../util/ideUtils";
 import { getEnvPathFromUserShell } from "../../util/shellPath";
-import { createMCPOAuthProvider, getOauthToken } from "./MCPOauth";
+import {
+  createMCPOAuthProvider,
+  getOauthToken,
+  registerStreamableOAuthTransport,
+  unregisterStreamableOAuthTransport,
+} from "./MCPOauth";
 
 // Timeout for initial connection to MCP server (connectivity check)
 const DEFAULT_MCP_CONNECTION_TIMEOUT = 30_000; // 30 seconds
@@ -435,6 +440,9 @@ class MCPConnection {
   async disconnect(disable = false) {
     this.abortController.abort();
     this.failActiveProxyStreams("MCP connection closed");
+    if (this.transport instanceof StreamableHTTPClientTransport) {
+      unregisterStreamableOAuthTransport(this.options.id, this.transport);
+    }
     await this.client.close();
     await this.transport.close();
     this.proxyCapabilities = undefined;
@@ -1067,6 +1075,7 @@ Org-level secrets can only be used for MCP by Background Agents (https://docs.co
                   this.transport = transport;
                 } else if (this.options.type === "streamable-http") {
                   const transport = this.constructHttpTransport(this.options);
+                  registerStreamableOAuthTransport(this.options.id, transport);
                   await this.client.connect(transport, {});
                   this.transport = transport;
                 } else if (this.options.type === "websocket") {
@@ -1085,6 +1094,10 @@ Org-level secrets can only be used for MCP by Background Agents (https://docs.co
                       ...this.options,
                       type: "streamable-http",
                     });
+                    registerStreamableOAuthTransport(
+                      this.options.id,
+                      transport,
+                    );
                     await this.client.connect(transport, {});
                     this.transport = transport;
                   } catch (e) {
@@ -1214,6 +1227,10 @@ Org-level secrets can only be used for MCP by Background Agents (https://docs.co
           if (is401Error(error)) {
             this.isProtectedResource = true;
           }
+          const awaitingBrowserOAuth =
+            this.options.type === "streamable-http" &&
+            !this.options.apiKey &&
+            is401Error(error);
 
           // Include stdio output if available for stdio transport
           if (
@@ -1229,7 +1246,10 @@ Org-level secrets can only be used for MCP by Background Agents (https://docs.co
             }
           }
 
-          this.status = "error";
+          // With a streamable OAuth provider the UnauthorizedError is the
+          // expected suspension point while the browser awaits the user; the
+          // loopback callback resumes via transport.finishAuth.
+          this.status = awaitingBrowserOAuth ? "authenticating" : "error";
           this.errors.push(errorMessage);
         } finally {
           this.connectionPromise = null;
@@ -1377,21 +1397,23 @@ Org-level secrets can only be used for MCP by Background Agents (https://docs.co
       ...(options.apiKey && { Authorization: `Bearer ${options.apiKey}` }),
     };
 
-    // Only attach the OAuth provider when no static apiKey is configured. With
-    // an authProvider the SDK injects/refreshes the token itself and drives the
-    // authorization round-trip (redirect -> finishAuth -> reconnect) on 401.
+    // Only attach OAuth when no static apiKey is configured. The provider
+    // receives this exact transport to bind browser state to its finishAuth.
     const authProvider =
       !options.apiKey && this.extras?.ide
         ? createMCPOAuthProvider(url, this.extras.ide)
         : undefined;
 
-    return new StreamableHTTPClientTransport(new URL(url), {
+    const transport = new StreamableHTTPClientTransport(new URL(url), {
       requestInit: {
         headers,
         ...(streamableAgent && { agent: streamableAgent }),
       },
       ...(authProvider && { authProvider }),
     });
+    authProvider?.setStreamableTransport(transport);
+
+    return transport;
   }
 
   private async constructStdioTransport(
