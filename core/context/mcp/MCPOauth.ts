@@ -67,7 +67,7 @@ const createServerForOAuth = () =>
 type MCPOauthStorage = GlobalContextType["mcpOauthStorage"][string];
 type MCPOauthStorageKey = keyof MCPOauthStorage;
 
-class MCPConnectionOauthProvider implements OAuthClientProvider {
+export class MCPConnectionOauthProvider implements OAuthClientProvider {
   private globalContext: GlobalContext;
   private _redirectUrl: string;
   private _redirectUrlInitialized: Promise<void>;
@@ -228,6 +228,18 @@ class MCPConnectionOauthProvider implements OAuthClientProvider {
     }
     await this.ide.openUrl(authorizationUrl.toString());
   }
+}
+
+/**
+ * Create an OAuth provider for an arbitrary MCP server URL. Used by transports
+ * that accept an `authProvider` (e.g. StreamableHTTPClientTransport) so the SDK
+ * can drive token injection, refresh and the authorization round-trip itself.
+ */
+export function createMCPOAuthProvider(
+  mcpServerUrl: string,
+  ide: IDE,
+): MCPConnectionOauthProvider {
+  return new MCPConnectionOauthProvider(mcpServerUrl, ide);
 }
 
 export async function getOauthToken(mcpServerUrl: string, ide: IDE) {

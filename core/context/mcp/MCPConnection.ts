@@ -1,4 +1,5 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import fs from "fs";
 import { homedir } from "os";
@@ -40,7 +41,7 @@ import {
 } from "../..";
 import { resolveRelativePathInDir } from "../../util/ideUtils";
 import { getEnvPathFromUserShell } from "../../util/shellPath";
-import { getOauthToken } from "./MCPOauth";
+import { createMCPOAuthProvider, getOauthToken } from "./MCPOauth";
 
 // Timeout for initial connection to MCP server (connectivity check)
 const DEFAULT_MCP_CONNECTION_TIMEOUT = 30_000; // 30 seconds
@@ -370,6 +371,7 @@ const COMMONS_ENV_VARS = ["HOME", "USER", "USERPROFILE", "LOGNAME", "USERNAME"];
 
 function is401Error(error: unknown) {
   return (
+    error instanceof UnauthorizedError ||
     (error instanceof SseError && error.code === 401) ||
     (error instanceof Error && error.message.includes("401")) ||
     (error instanceof Error && error.message.includes("Unauthorized"))
@@ -1366,17 +1368,29 @@ Org-level secrets can only be used for MCP by Background Agents (https://docs.co
         ? new HttpsAgent({ rejectUnauthorized: false })
         : undefined;
 
-    // Merge apiKey into headers if provided
+    // Merge apiKey into headers if provided. A configured apiKey takes
+    // precedence over OAuth: it is sent as the Authorization header and no
+    // authProvider is attached (header precedence, see
+    // mcp-streamable-http-oauth.md).
     const headers = {
       ...requestOptions?.headers,
       ...(options.apiKey && { Authorization: `Bearer ${options.apiKey}` }),
     };
+
+    // Only attach the OAuth provider when no static apiKey is configured. With
+    // an authProvider the SDK injects/refreshes the token itself and drives the
+    // authorization round-trip (redirect -> finishAuth -> reconnect) on 401.
+    const authProvider =
+      !options.apiKey && this.extras?.ide
+        ? createMCPOAuthProvider(url, this.extras.ide)
+        : undefined;
 
     return new StreamableHTTPClientTransport(new URL(url), {
       requestInit: {
         headers,
         ...(streamableAgent && { agent: streamableAgent }),
       },
+      ...(authProvider && { authProvider }),
     });
   }
 
