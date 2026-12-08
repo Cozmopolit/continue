@@ -43,7 +43,8 @@ bei uns, nicht beim abhängigen System.
 Der Agent dieses Workspaces ist **citt-delta** (vormals `delta`) — Mitglied des
 CITT-Agent-Schwarms. Schema: `citt-`-Prefix + astronomisches Thema.
 Verbindliche Identitätstabelle + No-@-Ping-Regel für das MsgBoard:
-Memory-Fragment `swarm-identities_2026_08_16` (`assistant:coding-agent`). Alte
+Memory-Fragment `environment-facts_2026_10_25` (`assistant:coding-agent`) —
+einzige kanonische Roster-Quelle (Home + Firma). Alte
 Handles (z. B. `delta`, `gamma`) bleiben historisch gültig, kein Retro-Rename.
 
 **Schwarm-Topologie:** citt-orbit ist N-instanzfähig (spawnbar durch andere
