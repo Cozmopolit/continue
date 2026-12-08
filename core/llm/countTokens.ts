@@ -567,14 +567,17 @@ function estimateContentTokens(
 }
 
 /**
- * Reconciles chat messages with available context length by intelligently pruning older messages
- * while preserving critical conversation elements.
+ * Reconciles chat messages with available context length, preserving critical
+ * conversation elements — and NEVER silently dropping conversation history.
  *
  * Core Guidelines:
  * - Always preserve the last user/tool message sequence (including any associated assistant message with tool calls)
  * - Always preserve the system message and tools
  * - Never allow orphaned tool responses without their corresponding tool calls
- * - Remove older messages first when pruning is necessary
+ * - NEVER prune older messages: the full conversation history is preserved.
+ *   When it no longer fits the available context, this is a hard, visible
+ *   error (see below) — compaction is the explicit, user-controlled mechanism
+ *   for reducing history, never a silent mid-conversation drop.
  * - Maintain conversation coherence by flattening adjacent similar messages
  *
  * Process:
@@ -583,7 +586,7 @@ function estimateContentTokens(
  * 3. Filter out empty messages and trailing non-user/tool messages
  * 4. Extract the complete tool sequence from the end (user message or assistant + tool responses)
  * 5. Calculate token requirements for non-negotiable elements (system, tools, last sequence)
- * 6. Prune older messages until within available token budget
+ * 6. Count the full history; if it exceeds the available budget, throw a hard error
  * 7. Reassemble with proper ordering and flatten adjacent similar messages
  *
  * @param params - Configuration object containing:
@@ -594,7 +597,8 @@ function estimateContentTokens(
  *   - supportsImages: Whether the model supports image content
  *   - tools: Optional array of available tools
  * @returns Processed array of chat messages that fit within context constraints
- * @throws Error if non-negotiable elements exceed available context
+ * @throws Error if non-negotiable elements OR the full conversation history
+ *   exceed available context (no history is ever pruned silently)
  */
 function compileChatMessages({
   modelName,
@@ -722,16 +726,23 @@ function compileChatMessages({
     };
   });
 
-  while (historyWithTokens.length > 0 && currentTotal > inputTokensAvailable) {
-    const message = historyWithTokens.shift()!;
-    currentTotal -= message.tokens;
-    didPrune = true;
-
-    // At this point make sure no latent tool response without corresponding call
-    while (historyWithTokens[0]?.role === "tool") {
-      const message = historyWithTokens.shift()!;
-      currentTotal -= message.tokens;
-    }
+  // No history pruning: the fork never silently drops conversation turns
+  // (compaction is the explicit, user-controlled mechanism for that).
+  // If the full history no longer fits alongside the non-negotiable
+  // elements (system message, tools, last sequence), this is a hard,
+  // visible error — never a silent shift() drop.
+  if (knownContextLength !== undefined && currentTotal > inputTokensAvailable) {
+    throw new Error(
+      `Not enough context available to include the full conversation history. ` +
+        `No messages were dropped — compact the conversation to continue.\n` +
+        `Request had the following token counts:\n` +
+        `- contextLength: ${knownContextLength}\n` +
+        `- counting safety buffer: ${countingSafetyBuffer}\n` +
+        `- tools: ~${toolTokens}\n` +
+        `- system message: ~${systemMsgTokens}\n` +
+        `- conversation history: ~${currentTotal}\n` +
+        `- max output tokens: ${maxTokens}`,
+    );
   }
 
   // Now reassemble

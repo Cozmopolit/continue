@@ -267,7 +267,17 @@ export const streamNormalInput = createAsyncThunk<
 
     if (precompiledRes.status === "error") {
       if (precompiledRes.error.includes("Not enough context")) {
-        dispatch(setInlineErrorMessage("out-of-context"));
+        // Two distinct overflows (core/llm/countTokens.ts): the full history
+        // overflowing is actionable via fork-with-summary ("history-exceeds-context"),
+        // while non-negotiable elements (system/tools/last message) alone
+        // overflowing stays the classic "out-of-context" config case.
+        dispatch(
+          setInlineErrorMessage(
+            precompiledRes.error.includes("full conversation history")
+              ? "history-exceeds-context"
+              : "out-of-context",
+          ),
+        );
         dispatch(setInactive());
         return;
       } else {
