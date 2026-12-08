@@ -233,7 +233,7 @@ export interface PendingSelfCompaction {
 // (agent-self-compaction-auto-continue.md): beyond this budget the
 // compaction proceeds without a follow-up run and the agent's confirmation
 // says so.
-export const MAX_AUTO_CONTINUE_CHAIN = 10;
+export const MAX_AUTO_CONTINUE_CHAIN = 50;
 
 type SessionState = {
   lastSessionId?: string;
