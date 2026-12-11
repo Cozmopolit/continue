@@ -1,4 +1,4 @@
-import { Tool } from "../..";
+import { SystemMessageSegment, Tool } from "../..";
 import { closeTag } from "./systemToolUtils";
 import { SystemMessageToolsFramework } from "./types";
 
@@ -7,6 +7,7 @@ export const TOOL_INSTRUCTIONS_TAG = "<tool_use_instructions>";
 export const generateToolsSystemMessage = (
   tools: Tool[],
   framework: SystemMessageToolsFramework,
+  segments?: SystemMessageSegment[],
 ): string => {
   if (tools.length === 0) {
     return "";
@@ -20,6 +21,17 @@ export const generateToolsSystemMessage = (
   );
 
   const instructions: string[] = [];
+  const definitionCategories = new Map<
+    number,
+    SystemMessageSegment["category"]
+  >();
+  const pushDefinition = (definition: string, tool: Tool) => {
+    definitionCategories.set(
+      instructions.length,
+      tool.uri?.startsWith("mcp://") ? "mcpTools" : "builtInTools",
+    );
+    instructions.push(`\n${definition}`);
+  };
   instructions.push(TOOL_INSTRUCTIONS_TAG);
   instructions.push(framework.systemMessagePrefix);
 
@@ -31,7 +43,7 @@ export const generateToolsSystemMessage = (
         tool.systemMessageDescription!.prefix,
         tool.systemMessageDescription!.exampleArgs,
       );
-      instructions.push(`\n${definition}`);
+      pushDefinition(definition, tool);
     }
   }
 
@@ -43,7 +55,7 @@ export const generateToolsSystemMessage = (
     for (const tool of withDynamicMessage) {
       try {
         const definition = framework.toolToSystemToolDefinition(tool);
-        instructions.push(`\n${definition}`);
+        pushDefinition(definition, tool);
       } catch (e) {
         console.error(
           "Failed to convert tool to system message tool:\n" +
@@ -61,6 +73,18 @@ export const generateToolsSystemMessage = (
   instructions.push("\n" + framework.systemMessageSuffix);
 
   instructions.push(`${closeTag(TOOL_INSTRUCTIONS_TAG)}`);
+  if (segments) {
+    instructions.forEach((instruction, index) => {
+      const category = definitionCategories.get(index) ?? "base";
+      const length = instruction.length + (index > 0 ? 1 : 0);
+      const previous = segments[segments.length - 1];
+      if (previous?.category === category) {
+        previous.length += length;
+      } else {
+        segments.push({ category, length });
+      }
+    });
+  }
   return instructions.join("\n");
 };
 
@@ -68,12 +92,15 @@ export function addSystemMessageToolsToSystemMessage(
   framework: SystemMessageToolsFramework,
   baseSystemMessage: string,
   systemMessageTools: Tool[],
+  segments?: SystemMessageSegment[],
 ): string {
   let systemMessage = baseSystemMessage;
   if (systemMessageTools.length > 0) {
+    segments?.push({ category: "base", length: 2 });
     const toolsSystemMessage = generateToolsSystemMessage(
       systemMessageTools,
       framework,
+      segments,
     );
     systemMessage += `\n\n${toolsSystemMessage}`;
   }

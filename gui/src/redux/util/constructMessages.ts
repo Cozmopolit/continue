@@ -4,6 +4,7 @@ import {
   ContextItemWithId,
   RuleMetadata,
   RuleWithSource,
+  SystemMessageSegment,
   TextMessagePart,
   ToolResultChatMessage,
   UserChatMessage,
@@ -40,8 +41,10 @@ export function constructMessages(
   availableRules: RuleWithSource[],
   rulePolicies: RulePolicies,
   useSystemToolsFramework?: SystemMessageToolsFramework,
+  systemMessageSegments?: SystemMessageSegment[],
 ): {
   messages: ChatMessage[];
+  systemMessageSegments?: SystemMessageSegment[];
   appliedRules: RuleMetadata[];
   appliedRuleIndex: number;
 } {
@@ -195,8 +198,13 @@ export function constructMessages(
     .map((item) => item.ctxItems)
     .flat();
 
-  const { systemMessage, appliedRules } = getSystemMessageWithRules({
+  const {
+    systemMessage,
+    appliedRules,
+    systemMessageSegments: segments,
+  } = getSystemMessageWithRules({
     baseSystemMessage,
+    systemMessageSegments,
     availableRules,
     userMessage: lastUserOrToolMsg,
     contextItems: rulesContextItems,
@@ -209,6 +217,10 @@ export function constructMessages(
     finalSystemMessage = systemMessage
       ? `${systemMessage}\n\nPrevious conversation summary:\n\n ${summaryContent}`
       : `Previous conversation summary:\n\n ${summaryContent}`;
+    segments?.push({
+      category: "summary",
+      length: finalSystemMessage.length - systemMessage.length,
+    });
   }
 
   if (finalSystemMessage.trim()) {
@@ -224,6 +236,7 @@ export function constructMessages(
   const messages = msgs.map((m) => m.message);
   return {
     messages,
+    ...(segments ? { systemMessageSegments: segments } : {}),
     appliedRules,
     appliedRuleIndex,
   };

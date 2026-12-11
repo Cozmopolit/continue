@@ -5,6 +5,7 @@ import {
   CompiledMessagesResult,
   MessageContent,
   MessagePart,
+  SystemMessageSegment,
   Tool,
 } from "../index.js";
 import { autodetectTemplateType } from "./autodetect.js";
@@ -237,13 +238,30 @@ function countTokens(
 }
 
 // https://community.openai.com/t/how-to-calculate-the-tokens-when-using-function-call/266573/10
+function normalizeTokenWeights(weights: number[], total: number): number[] {
+  const sum = weights.reduce((acc, weight) => acc + weight, 0);
+  if (sum === 0) {
+    return weights.map((_, index) => (index === 0 ? total : 0));
+  }
+  const tokens = weights.map((weight) => Math.floor((weight / sum) * total));
+  const remainder = total - tokens.reduce((acc, count) => acc + count, 0);
+  tokens[weights.findIndex((weight) => weight > 0)] += remainder;
+  return tokens;
+}
+
 function countToolsTokens(tools: Tool[], modelName: string): number {
+  return countToolsTokensWithBreakdown(tools, modelName).totalTokens;
+}
+
+function countToolsTokensWithBreakdown(tools: Tool[], modelName: string) {
   // Route through the memoized countTokens (token-counting-hot-path.md):
   // consistent with countChatMessageTokens (model multiplier applies) and
   // cached across requests for large tool sets.
   const count = (value: string) => countTokens(value, modelName);
 
   let numTokens = 12;
+  let builtInTokens = 0;
+  let mcpTokens = 0;
 
   for (const tool of tools) {
     let functionTokens = count(tool.function.name);
@@ -278,9 +296,75 @@ function countToolsTokens(tools: Tool[], modelName: string): number {
       }
     }
     numTokens += functionTokens;
+    if (tool.uri?.startsWith("mcp://")) {
+      mcpTokens += functionTokens;
+    } else {
+      builtInTokens += functionTokens;
+    }
   }
 
-  return numTokens + 12;
+  const overhead = normalizeTokenWeights([builtInTokens, mcpTokens], 24);
+  return {
+    totalTokens: numTokens + 12,
+    builtInTokens: builtInTokens + overhead[0],
+    mcpTokens: mcpTokens + overhead[1],
+  };
+}
+
+function countSystemInstructionsBreakdown(
+  content: string | undefined,
+  segments: SystemMessageSegment[] | undefined,
+  modelName: string,
+  totalTokens: number,
+) {
+  const categories: SystemMessageSegment["category"][] = [
+    "base",
+    "rules",
+    "summary",
+    "builtInTools",
+    "mcpTools",
+  ];
+  if (
+    content === undefined ||
+    !Array.isArray(segments) ||
+    !segments.every(
+      (segment) =>
+        segment !== null &&
+        typeof segment === "object" &&
+        categories.includes(segment.category) &&
+        Number.isInteger(segment.length) &&
+        segment.length >= 0,
+    ) ||
+    segments.reduce((sum, segment) => sum + segment.length, 0) !==
+      content.length
+  ) {
+    return undefined;
+  }
+
+  const weights = categories.map(() => 0);
+  let offset = 0;
+  for (const segment of segments) {
+    const end = offset + segment.length;
+    weights[categories.indexOf(segment.category)] += countTokens(
+      content.slice(offset, end),
+      modelName,
+    );
+    offset = end;
+  }
+  const [
+    baseTokens,
+    rulesTokens,
+    summaryTokens,
+    builtInToolsTokens,
+    mcpToolsTokens,
+  ] = normalizeTokenWeights(weights, totalTokens);
+  return {
+    baseTokens,
+    rulesTokens,
+    summaryTokens,
+    builtInToolsTokens,
+    mcpToolsTokens,
+  };
 }
 
 // countFn is an internal estimation hook (exthost-tokenizer-blocking.md):
@@ -607,6 +691,7 @@ function compileChatMessages({
   maxTokens,
   supportsImages,
   tools,
+  systemMessageSegments,
 }: {
   modelName: string;
   msgs: ChatMessage[];
@@ -614,6 +699,7 @@ function compileChatMessages({
   maxTokens: number;
   supportsImages: boolean;
   tools?: Tool[];
+  systemMessageSegments?: SystemMessageSegment[];
 }): CompiledMessagesResult {
   let didPrune = false;
 
@@ -643,8 +729,16 @@ function compileChatMessages({
 
   // Count tokens for all messages in the tool sequence
   let lastMessagesTokens = 0;
+  let messagesTokens = 0;
+  let toolResultsTokens = 0;
   for (const msg of toolSequence) {
-    lastMessagesTokens += countChatMessageTokens(modelName, msg);
+    const tokens = countChatMessageTokens(modelName, msg);
+    lastMessagesTokens += tokens;
+    if (msg.role === "tool") {
+      toolResultsTokens += tokens;
+    } else {
+      messagesTokens += tokens;
+    }
   }
 
   // System message
@@ -654,10 +748,10 @@ function compileChatMessages({
   }
 
   // Tools
-  let toolTokens = 0;
-  if (tools) {
-    toolTokens = countToolsTokens(tools, modelName);
-  }
+  const toolCount = tools
+    ? countToolsTokensWithBreakdown(tools, modelName)
+    : { totalTokens: 0, builtInTokens: 0, mcpTokens: 0 };
+  const toolTokens = toolCount.totalTokens;
 
   const contextLength = knownContextLength ?? DEFAULT_PRUNING_LENGTH;
   const countingSafetyBuffer = getTokenCountingBufferSafety(contextLength);
@@ -720,6 +814,11 @@ function compileChatMessages({
       );
     }
     currentTotal += tokens;
+    if (message.role === "tool") {
+      toolResultsTokens += tokens;
+    } else {
+      messagesTokens += tokens;
+    }
     return {
       ...message,
       tokens,
@@ -758,12 +857,34 @@ function compileChatMessages({
   const availableTokens =
     contextLength - countingSafetyBuffer - minOutputTokens;
   const contextPercentage = inputTokens / availableTokens;
+  const systemInstructionsBreakdown = countSystemInstructionsBreakdown(
+    typeof systemMsg?.content === "string" ? systemMsg.content : undefined,
+    systemMessageSegments,
+    modelName,
+    systemMsgTokens,
+  );
   return {
     compiledChatMessages: reassembled,
     didPrune,
     contextPercentage,
     inputTokens,
     availableTokens,
+    contextTokenBreakdown: {
+      toolDefinitionsBreakdown: {
+        builtInTokens: toolCount.builtInTokens,
+        mcpTokens: toolCount.mcpTokens,
+      },
+      ...(systemInstructionsBreakdown ? { systemInstructionsBreakdown } : {}),
+      systemInstructionsTokens: systemMsgTokens,
+      toolDefinitionsTokens: toolTokens,
+      messagesTokens,
+      toolResultsTokens,
+      contextWindowTokens: contextLength,
+      reservedOutputTokens: minOutputTokens,
+      safetyBufferTokens: countingSafetyBuffer,
+      contextWindowSource:
+        knownContextLength !== undefined ? "known" : "fallback",
+    },
   };
 }
 
@@ -784,6 +905,7 @@ export {
   countTokensAsync,
   countTokensCache,
   countToolsTokens,
+  countToolsTokensWithBreakdown,
   extractToolSequence,
   pruneLinesFromBottom,
   pruneLinesFromTop,

@@ -1,4 +1,4 @@
-import { PayloadAction, createSelector, createSlice } from "@reduxjs/toolkit";
+import { createSelector, createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { JSONContent } from "@tiptap/react";
 import {
   ApplyState,
@@ -9,6 +9,7 @@ import {
   ChatMessage,
   ContextItem,
   ContextItemWithId,
+  ContextTokenBreakdown,
   FileSymbolMap,
   McpUiState,
   MessageModes,
@@ -32,13 +33,13 @@ import { findLastIndex } from "lodash";
 import { v4 as uuidv4 } from "uuid";
 import { type InlineErrorMessageType } from "../../components/mainInput/InlineErrorMessage";
 import { toolCallCtxItemToCtxItemWithId } from "../../pages/gui/ToolCallDiv/utils";
-import { addToolCallDeltaToState, isEditTool } from "../../util/toolCallState";
 import {
   accumulateBoardFetch,
   BoardSessionState,
   EMPTY_BOARD_SESSION_STATE,
   markDelivered,
 } from "../../util/boardInjection";
+import { addToolCallDeltaToState, isEditTool } from "../../util/toolCallState";
 import { RootState } from "../store";
 import { streamResponseThunk } from "../thunks/streamResponse";
 import { findChatHistoryItemByToolCallId, findToolCallById } from "../util";
@@ -257,6 +258,7 @@ type SessionState = {
   isPruned?: boolean;
   contextPercentage?: number;
   contextTokens?: { inputTokens: number; availableTokens: number };
+  contextTokenBreakdown?: ContextTokenBreakdown;
   inlineErrorMessage?: InlineErrorMessageType;
   compactionLoading: Record<number, boolean>; // Track compaction loading by message index
   // Agent self-compaction (agent-self-compaction.md, fork wiring:
@@ -657,6 +659,7 @@ export const sessionSlice = createSlice({
         state.isPruned = false;
         state.contextPercentage = undefined;
         delete state.contextTokens;
+        delete state.contextTokenBreakdown;
       }
     },
     // Overloaded retries replace the aborted attempt instead of appending a
@@ -674,6 +677,7 @@ export const sessionSlice = createSlice({
       state.isPruned = false;
       state.contextPercentage = undefined;
       delete state.contextTokens;
+      delete state.contextTokenBreakdown;
       // Board accumulation is per session (board-auto-topic-injection.md)
       state.board = { ...EMPTY_BOARD_SESSION_STATE };
     },
@@ -948,6 +952,7 @@ export const sessionSlice = createSlice({
       state.isPruned = false;
       state.contextPercentage = undefined;
       delete state.contextTokens;
+      delete state.contextTokenBreakdown;
 
       if (payload) {
         state.history = payload.history as any;
@@ -1315,6 +1320,7 @@ export const sessionSlice = createSlice({
         percentage: number;
         inputTokens?: number;
         availableTokens?: number;
+        contextTokenBreakdown?: ContextTokenBreakdown;
       }>,
     ) => {
       state.contextPercentage = action.payload.percentage;
@@ -1328,6 +1334,11 @@ export const sessionSlice = createSlice({
         };
       } else {
         delete state.contextTokens;
+      }
+      if (action.payload.contextTokenBreakdown !== undefined) {
+        state.contextTokenBreakdown = action.payload.contextTokenBreakdown;
+      } else {
+        delete state.contextTokenBreakdown;
       }
     },
   },

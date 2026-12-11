@@ -22,6 +22,7 @@ import {
   BrowserSerializedContinueConfig,
   ChatMessage,
   CompiledMessagesResult,
+  SystemMessageSegment,
   CompleteOnboardingPayload,
   ContextItem,
   ContextItemWithId,
@@ -260,7 +261,11 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   streamDiffLines: [StreamDiffLinesPayload, AsyncGenerator<DiffLine>];
   getDiffLines: [{ oldContent: string; newContent: string }, DiffLine[]];
   "llm/compileChat": [
-    { messages: ChatMessage[]; options: LLMFullCompletionOptions },
+    {
+      messages: ChatMessage[];
+      options: LLMFullCompletionOptions;
+      systemMessageSegments?: SystemMessageSegment[];
+    },
     CompiledMessagesResult,
   ];
   "chatDescriber/describe": [

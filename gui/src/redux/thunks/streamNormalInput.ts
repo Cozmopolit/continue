@@ -3,6 +3,7 @@ import {
   ChatMessage,
   LLMFullCompletionOptions,
   ModelDescription,
+  SystemMessageSegment,
   TextMessagePart,
 } from "core";
 import { getRuleId } from "core/llm/rules/getSystemMessageWithRules";
@@ -171,12 +172,16 @@ export const streamNormalInput = createAsyncThunk<
 </env>
 `;
     const baseSystemMessageWithEnv = baseSystemMessage + envBlock;
+    const baseSystemMessageSegments: SystemMessageSegment[] = [
+      { category: "base", length: baseSystemMessageWithEnv.length },
+    ];
 
     const systemMessage = systemToolsFramework
       ? addSystemMessageToolsToSystemMessage(
           systemToolsFramework,
           baseSystemMessageWithEnv,
           activeTools,
+          baseSystemMessageSegments,
         )
       : baseSystemMessageWithEnv;
 
@@ -210,13 +215,15 @@ export const streamNormalInput = createAsyncThunk<
       return { ...item, message: messageWithoutId };
     });
 
-    const { messages, appliedRules, appliedRuleIndex } = constructMessages(
-      withoutMessageIds,
-      systemMessage,
-      availableRules,
-      state.ui.ruleSettings,
-      systemToolsFramework,
-    );
+    const { messages, appliedRules, appliedRuleIndex, systemMessageSegments } =
+      constructMessages(
+        withoutMessageIds,
+        systemMessage,
+        availableRules,
+        state.ui.ruleSettings,
+        systemToolsFramework,
+        baseSystemMessageSegments,
+      );
 
     // TODO parallel tool calls will cause issues with this
     // because there will be multiple tool messages, so which one should have applied rules?
@@ -263,6 +270,7 @@ export const streamNormalInput = createAsyncThunk<
     const precompiledRes = await extra.ideMessenger.request("llm/compileChat", {
       messages,
       options: completionOptions,
+      systemMessageSegments,
     });
 
     if (precompiledRes.status === "error") {
@@ -291,12 +299,14 @@ export const streamNormalInput = createAsyncThunk<
       contextPercentage,
       inputTokens,
       availableTokens,
+      contextTokenBreakdown,
     } = precompiledRes.content;
 
     dispatch(setIsPruned(didPrune));
     dispatch(
       setContextPercentage({
         percentage: contextPercentage,
+        contextTokenBreakdown,
         ...(inputTokens !== undefined && availableTokens !== undefined
           ? { inputTokens, availableTokens }
           : {}),

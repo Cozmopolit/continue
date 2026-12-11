@@ -140,6 +140,7 @@ export interface ILLM
   compileChatMessages(
     messages: ChatMessage[],
     options: LLMFullCompletionOpeions,
+    systemMessageSegments?: SystemMessageSegment[],
   ): CompiledChatMessagesReport;
 
   embed(chunks: string[]): Promise<number[][]>;
@@ -2155,6 +2156,33 @@ export interface CompleteOnboardingPayload {
   apiKey?: string;
 }
 
+export interface SystemMessageSegment {
+  category: "base" | "rules" | "summary" | "builtInTools" | "mcpTools";
+  length: number;
+}
+
+export interface ContextTokenBreakdown {
+  toolDefinitionsBreakdown?: {
+    builtInTokens: number;
+    mcpTokens: number;
+  };
+  systemInstructionsBreakdown?: {
+    baseTokens: number;
+    rulesTokens: number;
+    summaryTokens: number;
+    builtInToolsTokens: number;
+    mcpToolsTokens: number;
+  };
+  systemInstructionsTokens: number;
+  toolDefinitionsTokens: number;
+  messagesTokens: number;
+  toolResultsTokens: number;
+  contextWindowTokens: number;
+  reservedOutputTokens: number;
+  safetyBufferTokens: number;
+  contextWindowSource: "known" | "fallback";
+}
+
 export interface CompiledMessagesResult {
   compiledChatMessages: ChatMessage[];
   didPrune: boolean;
@@ -2163,6 +2191,8 @@ export interface CompiledMessagesResult {
   inputTokens?: number;
   /** Tokens available for input: contextLength minus safety buffer and reserved output tokens */
   availableTokens?: number;
+  /** Estimated input groups and budget for the last compiled request */
+  contextTokenBreakdown?: ContextTokenBreakdown;
 }
 
 export interface AddToChatPayload {

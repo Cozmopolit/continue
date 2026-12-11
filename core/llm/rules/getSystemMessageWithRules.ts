@@ -3,6 +3,7 @@ import {
   ContextItemWithId,
   RuleMetadata,
   RuleWithSource,
+  SystemMessageSegment,
   ToolResultChatMessage,
   UserChatMessage,
 } from "../..";
@@ -331,18 +332,21 @@ export function getRuleId(rule: RuleMetadata): string {
 
 export const getSystemMessageWithRules = ({
   baseSystemMessage,
+  systemMessageSegments,
   userMessage,
   availableRules,
   contextItems,
   rulePolicies = {},
 }: {
   baseSystemMessage?: string;
+  systemMessageSegments?: SystemMessageSegment[];
   userMessage: UserChatMessage | ToolResultChatMessage | undefined;
   availableRules: RuleWithSource[];
   contextItems: ContextItemWithId[];
   rulePolicies?: RulePolicies;
 }): {
   systemMessage: string;
+  systemMessageSegments?: SystemMessageSegment[];
   appliedRules: RuleMetadata[];
 } => {
   const appliedRules = getApplicableRules(
@@ -352,18 +356,27 @@ export const getSystemMessageWithRules = ({
     rulePolicies,
   );
   let systemMessage = baseSystemMessage ?? "";
+  const segments = systemMessageSegments?.map((segment) => ({ ...segment }));
 
   for (const rule of appliedRules) {
+    const length = rule.rule.length + (systemMessage ? 2 : 0);
     if (systemMessage) {
       systemMessage += "\n\n";
     }
     systemMessage += rule.rule;
+    const previous = segments?.[segments.length - 1];
+    if (previous?.category === "rules") {
+      previous.length += length;
+    } else {
+      segments?.push({ category: "rules", length });
+    }
   }
 
   const ruleMetadata = appliedRules.map(({ rule, ...rest }) => rest);
 
   return {
     systemMessage,
+    ...(segments ? { systemMessageSegments: segments } : {}),
     appliedRules: ruleMetadata,
   };
 };

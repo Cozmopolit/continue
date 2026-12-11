@@ -30,6 +30,7 @@ import {
   PromptLog,
   PromptTemplate,
   RequestOptions,
+  SystemMessageSegment,
   TabAutocompleteOptions,
   TemplateType,
   ToolOverride,
@@ -1079,6 +1080,7 @@ export abstract class BaseLLM implements ILLM {
   compileChatMessages(
     message: ChatMessage[],
     options: LLMFullCompletionOptions,
+    systemMessageSegments?: SystemMessageSegment[],
   ) {
     let { completionOptions } = this._parseCompletionOptions(options);
     completionOptions = this._modifyCompletionOptions(completionOptions);
@@ -1090,6 +1092,7 @@ export abstract class BaseLLM implements ILLM {
       maxTokens: completionOptions.maxTokens ?? DEFAULT_MAX_TOKENS,
       supportsImages: this.supportsImages(),
       tools: options.tools,
+      systemMessageSegments,
     });
   }
 
