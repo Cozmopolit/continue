@@ -1,6 +1,21 @@
 import { Tool, ToolCallState } from "core";
 import Mustache from "mustache";
+import { ToolTip } from "../../../components/gui/Tooltip";
 import { getStatusIntro } from "./utils";
+
+const TOOLTIP_ARGS_PREVIEW_LENGTH = 200;
+
+function getArgsTooltipContent(toolCallState: ToolCallState): string | null {
+  const args = toolCallState.parsedArgs;
+  if (!args || (typeof args === "object" && Object.keys(args).length === 0)) {
+    return null;
+  }
+  const json = JSON.stringify(args);
+  if (json.length <= TOOLTIP_ARGS_PREVIEW_LENGTH) {
+    return json;
+  }
+  return json.slice(0, TOOLTIP_ARGS_PREVIEW_LENGTH) + "…";
+}
 
 interface ToolCallStatusMessageProps {
   tool: Tool | undefined;
@@ -51,12 +66,31 @@ export function ToolCallStatusMessage({
     }
   }
 
-  return (
+  const tooltipContent = getArgsTooltipContent(toolCallState);
+
+  const statusDiv = (
     <div
       className="text-description line-clamp-4 min-w-0 break-words"
       data-testid="tool-call-title"
     >
       {`Continue ${intro} ${message}`}
     </div>
+  );
+
+  if (!tooltipContent) {
+    return statusDiv;
+  }
+
+  return (
+    <ToolTip
+      content={
+        <pre className="m-0 whitespace-pre-wrap break-all text-left font-mono">
+          {tooltipContent}
+        </pre>
+      }
+      place="bottom"
+    >
+      {statusDiv}
+    </ToolTip>
   );
 }
