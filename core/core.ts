@@ -1199,7 +1199,11 @@ export class Core {
         // Extract display value for specific tools
         let displayValue: string | undefined;
         if (toolName === "runTerminalCommand" && parsedArgs.command) {
-          displayValue = parsedArgs.command as string;
+          // terminal-command-description.md: prefer the one-line description,
+          // fall back to the raw command
+          displayValue =
+            (parsedArgs.description as string) ??
+            (parsedArgs.command as string);
         }
 
         if (tool.evaluateToolCallPolicy) {

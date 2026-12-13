@@ -47,6 +47,11 @@ export const runTerminalCommandTool: Tool = {
       type: "object",
       required: ["command"],
       properties: {
+        description: {
+          type: "string",
+          description:
+            "One-line summary of what this command does (shown in the UI instead of the raw command).",
+        },
         command: {
           type: "string",
           description:
@@ -75,6 +80,9 @@ export const runTerminalCommandTool: Tool = {
 ${RUN_COMMAND_NOTES}
 You can also optionally include the waitForCompletion argument set to false to run the command in the background.      
 For example, to see the git log, you could respond with:`,
-    exampleArgs: [["command", "git log"]],
+    exampleArgs: [
+      ["command", "git log"],
+      ["description", "Show recent git history"],
+    ],
   },
 };

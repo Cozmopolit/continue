@@ -327,6 +327,7 @@ function CollapsibleOutputContainer({
 
 interface UnifiedTerminalCommandProps {
   command: string;
+  description?: string;
   output?: string;
   status?: "running" | "completed" | "failed" | "background";
   statusMessage?: string;
@@ -337,6 +338,7 @@ interface UnifiedTerminalCommandProps {
 
 export function UnifiedTerminalCommand({
   command,
+  description,
   output = "",
   status = "completed",
   statusMessage = "",
@@ -457,6 +459,13 @@ export function UnifiedTerminalCommand({
           <TerminalContent>
             <pre className="bg-editor">
               <code>
+                {/* terminal-command-description.md: one-line summary above the raw command */}
+                {description && (
+                  <div className="text-description pb-1 italic">
+                    {description}
+                  </div>
+                )}
+
                 {/* Command is always visible */}
                 <div className="text-terminal pb-2">{command}</div>
 

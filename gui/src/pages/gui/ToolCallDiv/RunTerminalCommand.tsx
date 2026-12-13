@@ -3,6 +3,7 @@ import { UnifiedTerminalCommand } from "../../../components/UnifiedTerminal/Unif
 
 interface RunTerminalCommandToolCallProps {
   command: string;
+  description?: string;
   toolCallState: ToolCallState;
   toolCallId: string | undefined;
 }
@@ -33,6 +34,7 @@ export function RunTerminalCommand(props: RunTerminalCommandToolCallProps) {
   return (
     <UnifiedTerminalCommand
       command={props.command}
+      description={props.description}
       output={terminalContent}
       status={statusType}
       statusMessage={statusMessage}

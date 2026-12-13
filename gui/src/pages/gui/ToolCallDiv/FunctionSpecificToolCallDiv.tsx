@@ -70,6 +70,7 @@ function FunctionSpecificToolCallDiv({
       return (
         <RunTerminalCommand
           command={args?.command ?? ""}
+          description={args?.description}
           toolCallState={toolCallState}
           toolCallId={toolCall.id}
         />
